@@ -1,0 +1,51 @@
+//! xrpg-pathing: finding a way through polygons. Given the outlines of a region (outer
+//! boundaries and the holes in them) it plans routes between two points that stay inside the
+//! region, on whole-number coordinates, so a route is the same on every machine.
+//!
+//! This is a Rust port of the path finder Lars Brubaker wrote for MatterSlice (its `Pathfinding`
+//! project and the polygon helpers under `QuadTree` and `MSClipperLib` that it stands on),
+//! brought here to become how characters walk (Docs/PLAN.md, "Decisions made").
+//!
+//! - `point`: whole-number points, polygons and rectangles, and their text form.
+//! - `segments`: two segments, and one polygon against a segment or a point.
+//! - `polygons`: a set of outlines against a segment or a point.
+//! - `clean`: dropping the corners of a polygon or a route that add nothing.
+//! - `winding`: outlines put into a known form (clipper2-rust does the clipping).
+//! - `network`: the waypoint network and the search through it.
+//! - `distance_map`: a coarse picture of the region, for quick inside tests and for easing
+//!   routes away from the outlines.
+//! - `pathing_data`: one set of outlines with its network and distance map.
+//! - `path_finder`: the path finder itself. Start there.
+//!
+//! What was left behind, and why: the original's quadtrees and k-d tree only sped up lookups
+//! that are done here by walking the polygons in order, which gives the same answers; a
+//! spatial index goes back in when a measurement asks for one (Docs/ROADMAP.md). Its debug
+//! file writing and its thin-wall merging, which the path finder does not use, were not
+//! brought over.
+//!
+//! Rules that span the files: coordinates are `i64` and the arithmetic keeps the original's
+//! meaning (division truncates, a length is a truncated square root), because the tolerances
+//! are written in those terms. Nothing here reads a clock, a random number or a thread, and
+//! every list is walked in a fixed order: the same outlines and requests give the same routes.
+//! A `PathFinder` remembers straight links it proved between corners while answering earlier
+//! requests (`network::PathNetwork::clear_temporary`), so the order of requests is part of
+//! "the same requests", unless the caller asks it to forget (`PathFinder::forget_requests`),
+//! as the game does so that a route depends only on the world it is asked in.
+
+pub mod clean;
+pub mod distance_map;
+pub mod network;
+pub mod path_finder;
+pub mod pathing_data;
+pub mod point;
+pub mod polygons;
+pub mod segments;
+pub mod winding;
+
+pub use path_finder::PathFinder;
+pub use pathing_data::PathingData;
+pub use point::{
+    polygons_bounds, polygons_from_string, polygons_to_string, Point, Polygon, Polygons, Rect,
+};
+pub use polygons::{InsideState, PolyPoint};
+pub use segments::Intersection;

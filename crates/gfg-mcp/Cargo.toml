@@ -1,0 +1,18 @@
+# xrpg-mcp: the Model Context Protocol server developers' AI clients connect to the running
+# game through: the JSON-RPC core, a tool's descriptor and result, and the localhost HTTP
+# listener. It knows nothing of the game: xrpg-app supplies the tools.
+[package]
+name = "xrpg-mcp"
+description = "The MCP server core and localhost HTTP transport XRPG's developer tools are served through"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+
+# The workspace lints: `todo!()` and `unimplemented!()` are refused everywhere (root Cargo.toml).
+[lints]
+workspace = true

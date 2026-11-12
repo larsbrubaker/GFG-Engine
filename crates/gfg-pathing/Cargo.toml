@@ -1,0 +1,21 @@
+# xrpg-pathing: finding a way through polygons. A Rust port of the path finder Lars Brubaker
+# wrote for MatterSlice (its `Pathfinding` project and the polygon helpers it stands on): routes
+# that stay inside a set of outline polygons, around their holes, on whole-number coordinates.
+# No agg-gui, no wgpu: it builds for the browser and tests without a GPU.
+[package]
+name = "xrpg-pathing"
+description = "Polygon pathing for XRPG: routes that stay inside outline polygons, ported from MatterSlice's path finder"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Polygon clipping, for putting outlines into a known winding before routes are planned through
+# them: our own sibling, the Rust port of Clipper2 (the original used Clipper 6).
+clipper2-rust = { workspace = true }
+
+# The workspace lints: `todo!()` and `unimplemented!()` are refused everywhere (root Cargo.toml).
+[lints]
+workspace = true
