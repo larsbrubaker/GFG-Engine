@@ -1,10 +1,10 @@
 // Awkward outlines: holes sharing an edge with the outer loop, obstacles touching at a point,
-// clockwise obstacles, turned props whose rounded outlines cross, narrow diagonal gaps, and
+// clockwise obstacles (solid whatever their winding, holes only where stated), turned props whose rounded outlines cross, narrow diagonal gaps, and
 // points far outside any level.
 
 use super::{mesh_twice_area, p, square, twice_area, Lcg};
 use xrpg_pathing::nav_region::walkable_region;
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, SearchError};
+use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, SearchError, Solid};
 
 fn region_twice_area(boundary: &[Polygon], obstacles: &[Polygon], radius: i64) -> i128 {
     walkable_region(boundary, obstacles, radius)
@@ -236,15 +236,51 @@ fn a_start_or_goal_too_far_out_is_refused() {
 }
 
 #[test]
-fn a_clockwise_outline_inside_an_obstacle_is_a_yard_left_open() {
-    // A ring of walls given as a union gives it: the outer edge, and the yard as a clockwise hole.
+fn a_yard_stated_as_a_hole_is_left_open_whatever_its_winding() {
+    // A ring of walls as one outline: the outer edge, and the yard inside it as its hole.
     let room = [square(0, 0, 10_000, 10_000)];
-    let mut yard = square(3_000, 3_000, 7_000, 7_000);
-    yard.reverse();
-    let mesh = NavMesh::build(&room, &[square(2_000, 2_000, 8_000, 8_000), yard], 0).unwrap();
+    let open = 2 * (100_000_000 - (36_000_000 - 16_000_000));
+    for reversed in [false, true] {
+        let mut yard = square(3_000, 3_000, 7_000, 7_000);
+        if reversed {
+            yard.reverse();
+        }
+        let ring = Solid {
+            outer: square(2_000, 2_000, 8_000, 8_000),
+            holes: vec![yard],
+        };
+        let mesh = NavMesh::build_of_solids(&room, &[ring], 0).unwrap();
+        assert_eq!(mesh_twice_area(&mesh), open, "reversed: {reversed}");
+        assert_eq!(mesh.region_count(), 2);
+    }
+    // The same ring as four walls, joined by nothing: the yard is ground none of them covers.
+    let walls = [
+        square(2_000, 2_000, 8_000, 3_000),
+        square(2_000, 7_000, 8_000, 8_000),
+        square(2_000, 3_000, 3_000, 7_000),
+        square(7_000, 3_000, 8_000, 7_000),
+    ];
+    let mesh = NavMesh::build(&room, &walls, 0).unwrap();
+    assert_eq!(mesh_twice_area(&mesh), open);
+    assert_eq!(mesh.region_count(), 2);
+}
+
+#[test]
+fn a_mirrored_crate_wholly_on_a_pond_blocks_and_a_hole_opens_only_its_own_obstacle() {
+    let room = [square(0, 0, 10_000, 10_000)];
+    let pond = square(2_000, 2_000, 8_000, 8_000);
+    let mut crate_ = square(4_000, 4_000, 5_000, 5_000);
+    crate_.reverse();
+    let mesh = NavMesh::build(&room, &[pond.clone(), crate_.clone()], 0).unwrap();
+    assert_eq!(mesh_twice_area(&mesh), 2 * (100_000_000 - 36_000_000));
+    // A crate in a walled yard: the yard's hole does not open the crate.
+    let ring = Solid {
+        outer: pond,
+        holes: vec![square(3_000, 3_000, 7_000, 7_000)],
+    };
+    let mesh = NavMesh::build_of_solids(&room, &[ring, Solid::from(crate_)], 0).unwrap();
     assert_eq!(
         mesh_twice_area(&mesh),
-        2 * (100_000_000 - (36_000_000 - 16_000_000))
+        2 * (100_000_000 - (36_000_000 - 16_000_000) - 1_000_000)
     );
-    assert_eq!(mesh.region_count(), 2);
 }

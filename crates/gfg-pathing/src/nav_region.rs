@@ -14,11 +14,13 @@
 //! sharpest spike. (A mitre would reach 0.41 of the radius past a right angle and close gaps a
 //! walker fits through.) Every operation is a clipper2-rust call on whole numbers.
 //!
-//! Outlines are made counter-clockwise before they are joined: the union takes the non-zero
-//! rule, under which a clockwise outline counts minus one and would cancel what it overlaps,
-//! and a mirrored prop's outline comes out clockwise. A clockwise outline wholly inside a
-//! counter-clockwise one is the exception: it is a hole (an open yard inside a ring of walls,
-//! as a union of obstacles gives) and stays as it is.
+//! Every loop is taken as solid whatever its winding: each is made counter-clockwise before it is
+//! joined, so a mirrored prop's outline, which comes out clockwise, blocks as any other. Open
+//! ground an obstacle encloses (a yard inside a ring of walls, as one outline) is stated as a hole
+//! of that obstacle (`Solid::holes`), never inferred from winding: a clockwise outline wholly
+//! inside another may as well be a mirrored crate on a pond. Each solid's holes are cut from it
+//! alone before the solids are joined, so a hole opens only its own obstacle, and what another
+//! obstacle covers there stays blocked.
 
 use clipper2_rust::{
     difference_64, inflate_paths_64, union_subjects_64, EndType, FillRule, JoinType, Path64,
@@ -31,13 +33,6 @@ use crate::point::{Point, Polygon, Polygons};
 /// The mitre limit clipper2-rust asks for; a squared corner does not use it.
 const MITER_LIMIT: f64 = 2.0;
 
-pub(crate) fn to_paths(polygons: &[Polygon]) -> Paths64 {
-    polygons
-        .iter()
-        .map(|polygon| -> Path64 { polygon.iter().map(|p| Point64::new(p.x, p.y)).collect() })
-        .collect()
-}
-
 /// Twice the signed area, exactly: positive for a counter-clockwise outline.
 fn twice_signed_area(polygon: &[Point]) -> i128 {
     let n = polygon.len();
@@ -49,52 +44,47 @@ fn twice_signed_area(polygon: &[Point]) -> i128 {
         .sum()
 }
 
-/// Whether `point` is inside `polygon` or on its edge, by winding number.
-fn inside_or_on(polygon: &[Point], point: Point) -> bool {
-    let n = polygon.len();
-    let mut winding = 0;
-    for i in 0..n {
-        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-        let turn = (b.x as i128 - a.x as i128) * (point.y as i128 - a.y as i128)
-            - (b.y as i128 - a.y as i128) * (point.x as i128 - a.x as i128);
-        let between = |p: i64, q: i64, v: i64| p.min(q) <= v && v <= p.max(q);
-        if turn == 0 && between(a.x, b.x, point.x) && between(a.y, b.y, point.y) {
-            return true;
-        }
-        if a.y <= point.y && b.y > point.y && turn > 0 {
-            winding += 1;
-        } else if a.y > point.y && b.y <= point.y && turn < 0 {
-            winding -= 1;
-        }
-    }
-    winding != 0
+/// One obstacle: all of `outer` blocks but its `holes`, open ground it encloses. The winding of
+/// any loop does not matter. A plain outline is a solid with no holes.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Solid {
+    pub outer: Polygon,
+    pub holes: Vec<Polygon>,
 }
 
-/// The outlines with every clockwise one that is not a hole turned counter-clockwise, so that
-/// under the non-zero rule each solid adds. A clockwise outline lying wholly inside a
-/// counter-clockwise one is a hole in it (a union's output has those: a yard inside walls) and
-/// is kept; any other was given the other way round (a mirrored prop's outline) and is turned.
-fn counter_clockwise(polygons: &[Polygon]) -> Paths64 {
-    let solids: Vec<&Polygon> = polygons
-        .iter()
-        .filter(|p| twice_signed_area(p) > 0)
-        .collect();
-    let wound: Vec<Polygon> = polygons
-        .iter()
-        .map(|polygon| {
-            let mut polygon = polygon.clone();
-            let is_hole = || {
-                solids
-                    .iter()
-                    .any(|solid| polygon.iter().all(|&point| inside_or_on(solid, point)))
-            };
-            if twice_signed_area(&polygon) < 0 && !is_hole() {
-                polygon.reverse();
-            }
-            polygon
-        })
-        .collect();
-    to_paths(&wound)
+impl From<Polygon> for Solid {
+    fn from(outer: Polygon) -> Solid {
+        Solid {
+            outer,
+            holes: Vec::new(),
+        }
+    }
+}
+
+/// `polygon` counter-clockwise, as clipper2-rust takes it.
+fn counter_clockwise(polygon: &Polygon) -> Path64 {
+    let path: Path64 = polygon.iter().map(|p| Point64::new(p.x, p.y)).collect();
+    if twice_signed_area(polygon) < 0 {
+        path.into_iter().rev().collect()
+    } else {
+        path
+    }
+}
+
+/// What `solids` cover together under the non-zero rule: each solid's own holes cut from it, then
+/// the pieces joined. Outer loops come back counter-clockwise, holes clockwise.
+fn covered(solids: &[Solid]) -> Paths64 {
+    let mut pieces = Paths64::new();
+    for solid in solids {
+        let outer = vec![counter_clockwise(&solid.outer)];
+        if solid.holes.is_empty() {
+            pieces.extend(outer);
+            continue;
+        }
+        let holes: Paths64 = solid.holes.iter().map(counter_clockwise).collect();
+        pieces.extend(difference_64(&outer, &holes, FillRule::NonZero));
+    }
+    union_subjects_64(&pieces, FillRule::NonZero)
 }
 
 fn from_paths(paths: &Paths64) -> Polygons {
@@ -111,20 +101,32 @@ fn from_paths(paths: &Paths64) -> Polygons {
 
 /// Where the centre of a walker of `agent_radius` units may stand: inside `boundaries` (their
 /// union shrunk by the radius) and outside every one of `obstacles` (their union grown by the
-/// radius). Orientation matters under the non-zero rule, where a clockwise outline cancels what
-/// it overlaps: so each clockwise outline is turned counter-clockwise first, unless it lies
-/// wholly inside a counter-clockwise one, where it is a hole, and every obstacle blocks what it
-/// covers. Outer loops come back counter-clockwise and holes clockwise.
-/// A radius of zero or less leaves the outlines as they are. Edges clipper2-rust's rounding
-/// left crossing are bent to meet instead (`nav_repair`).
+/// radius). Every outline is solid whatever its winding (see the header), and a boundary's holes
+/// are obstacles; [`walkable_region_of_solids`] takes obstacles that state their holes. Outer
+/// loops come back counter-clockwise and holes clockwise.
 pub fn walkable_region(
     boundaries: &[Polygon],
     obstacles: &[Polygon],
     agent_radius: i64,
 ) -> Polygons {
+    let solids: Vec<Solid> = obstacles.iter().cloned().map(Solid::from).collect();
+    walkable_region_of_solids(boundaries, &solids, agent_radius)
+}
+
+/// [`walkable_region`] for obstacles that may enclose open ground: each [`Solid`] blocks its
+/// outer loop less its holes. A radius of zero or less leaves the outlines as they are. Edges
+/// clipper2-rust's rounding left crossing are bent to meet instead (`nav_repair`).
+pub fn walkable_region_of_solids(
+    boundaries: &[Polygon],
+    obstacles: &[Solid],
+    agent_radius: i64,
+) -> Polygons {
     let radius = agent_radius.max(0) as f64;
-    let boundary = union_subjects_64(&counter_clockwise(boundaries), FillRule::NonZero);
-    let blocked = union_subjects_64(&counter_clockwise(obstacles), FillRule::NonZero);
+    let boundary = union_subjects_64(
+        &boundaries.iter().map(counter_clockwise).collect(),
+        FillRule::NonZero,
+    );
+    let blocked = covered(obstacles);
     let (boundary, blocked) = if radius > 0.0 {
         (
             inflate_paths_64(

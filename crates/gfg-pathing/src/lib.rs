@@ -20,7 +20,7 @@
 //! - `pathing_data`: one set of outlines with its network and distance map.
 //! - `path_finder`: the path finder itself. Start there.
 //! - `nav_region`: where a walker of a given radius may stand: boundaries shrunk, obstacles
-//!   grown (clipper2-rust).
+//!   (each solid whatever its winding, its holes stated) grown (clipper2-rust).
 //! - `nav_repair`: edges clipper2-rust's rounding left crossing, bent to meet at whole-number
 //!   points.
 //! - `nav_triangulate`: that region cut into triangles, constrained Delaunay with exact tests.
@@ -63,6 +63,7 @@ pub mod segments;
 pub mod winding;
 
 pub use nav_mesh::{NavMesh, NavPolygon};
+pub use nav_region::Solid;
 pub use nav_search::{MeshRoute, MeshSearch, SearchError};
 pub use nav_triangulate::TriangulateError;
 pub use path_finder::PathFinder;

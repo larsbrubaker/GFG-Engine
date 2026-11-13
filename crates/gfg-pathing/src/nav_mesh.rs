@@ -19,7 +19,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::nav_region::walkable_region;
+use crate::nav_region::{walkable_region, walkable_region_of_solids, Solid};
 use crate::nav_repair::repair_crossings;
 use crate::nav_triangulate::{triangulate_region, Triangles, TriangulateError};
 use crate::point::{Point, Polygon};
@@ -54,13 +54,28 @@ pub(crate) fn cross(a: Point, b: Point, c: Point) -> i128 {
 
 impl NavMesh {
     /// The mesh for a walker of `agent_radius` units: inside `boundaries`, outside
-    /// `obstacles`, keeping the radius from both (`nav_region::walkable_region`).
+    /// `obstacles`, each solid whatever its winding, keeping the radius from both
+    /// (`nav_region::walkable_region`).
     pub fn build(
         boundaries: &[Polygon],
         obstacles: &[Polygon],
         agent_radius: i64,
     ) -> Result<NavMesh, TriangulateError> {
         NavMesh::from_region(&walkable_region(boundaries, obstacles, agent_radius))
+    }
+
+    /// [`NavMesh::build`] for obstacles that state the open ground they enclose
+    /// (`nav_region::walkable_region_of_solids`).
+    pub fn build_of_solids(
+        boundaries: &[Polygon],
+        obstacles: &[Solid],
+        agent_radius: i64,
+    ) -> Result<NavMesh, TriangulateError> {
+        NavMesh::from_region(&walkable_region_of_solids(
+            boundaries,
+            obstacles,
+            agent_radius,
+        ))
     }
 
     /// The mesh over a region as clipper2-rust gives one: outer loops counter-clockwise, holes
