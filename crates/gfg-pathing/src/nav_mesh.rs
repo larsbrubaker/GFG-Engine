@@ -10,7 +10,8 @@
 //! neighbour's corner meets the edge, counts as convex, so neighbours always share whole
 //! edges). The merged polygons are then put in a canonical form: each starts at its lowest
 //! corner and the list is sorted. The same outlines, listed in any order, give the same mesh
-//! byte for byte.
+//! byte for byte. A mesh kept in tiles (`nav_tiles`) joins its tiles' convex polygons through the
+//! same canonical form (`NavMesh::from_convex_polygons`).
 //!
 //! Disconnected parts of the region (islands, or rooms with no way between them) are numbered
 //! as regions, so a search can tell at once that no route joins two points. Parts are joined
@@ -92,33 +93,42 @@ impl NavMesh {
     }
 
     fn from_triangles(triangles: Triangles) -> NavMesh {
-        let merged = merge_convex(&triangles);
-        let mut polygons: Vec<Vec<usize>> = merged
+        NavMesh::from_convex_polygons(NavMesh::merged_points(&triangles))
+    }
+
+    fn merged_points(triangles: &Triangles) -> Vec<Polygon> {
+        merge_convex(triangles)
             .into_iter()
-            .map(|mut corners| {
+            .map(|corners| corners.iter().map(|&c| triangles.points[c]).collect())
+            .collect()
+    }
+
+    /// A region (as [`NavMesh::from_region`] takes one, crossings already repaired) cut into
+    /// convex polygons, counter-clockwise, in no particular order: what one tile of a
+    /// `nav_tiles::TiledNavMesh` holds.
+    pub(crate) fn convex_pieces(region: &[Polygon]) -> Result<Vec<Polygon>, TriangulateError> {
+        Ok(NavMesh::merged_points(&triangulate_region(region)?))
+    }
+
+    /// The mesh of convex polygons, each counter-clockwise, that share whole edges where they
+    /// meet: each put to start at its lowest corner, the list sorted, the corners numbered in
+    /// sorted order and each polygon told its neighbours and its region. The same polygons in
+    /// any order give the same mesh.
+    pub(crate) fn from_convex_polygons(polygons: Vec<Polygon>) -> NavMesh {
+        let mut vertices: Vec<Point> = polygons.iter().flatten().copied().collect();
+        vertices.sort();
+        vertices.dedup();
+        let index = |p: &Point| vertices.binary_search(p).unwrap_or_default();
+        let mut polygons: Vec<Vec<usize>> = polygons
+            .iter()
+            .map(|polygon| {
+                let mut corners: Vec<usize> = polygon.iter().map(index).collect();
                 let lowest = (0..corners.len()).min_by_key(|&i| corners[i]).unwrap_or(0);
                 corners.rotate_left(lowest);
                 corners
             })
             .collect();
         polygons.sort();
-
-        // Only the corners some polygon uses, renumbered in their sorted order.
-        let mut used = vec![false; triangles.points.len()];
-        for &corner in polygons.iter().flatten() {
-            used[corner] = true;
-        }
-        let mut renumber = vec![usize::MAX; used.len()];
-        let mut vertices = Vec::new();
-        for (index, point) in triangles.points.iter().enumerate() {
-            if used[index] {
-                renumber[index] = vertices.len();
-                vertices.push(*point);
-            }
-        }
-        for corner in polygons.iter_mut().flatten() {
-            *corner = renumber[*corner];
-        }
 
         let mut owner = BTreeMap::new();
         for (index, corners) in polygons.iter().enumerate() {

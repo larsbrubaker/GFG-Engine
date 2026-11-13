@@ -26,6 +26,8 @@
 //! - `nav_triangulate`: that region cut into triangles, constrained Delaunay with exact tests.
 //! - `nav_mesh`: the triangles merged into convex polygons that know their neighbours, and the
 //!   region's separate parts. Start there for the mesh.
+//! - `nav_tiles`: the mesh kept in square tiles that meet edge to edge, so a change rebuilds
+//!   only the tiles it reaches and gives the mesh a full build does.
 //! - `nav_search`: the truly shortest route across the mesh (after Polyanya), or to the
 //!   reachable point nearest a goal that cannot be reached.
 //!
@@ -54,6 +56,7 @@ pub mod nav_mesh;
 pub mod nav_region;
 pub mod nav_repair;
 pub mod nav_search;
+pub mod nav_tiles;
 pub mod nav_triangulate;
 pub mod network;
 pub mod path_finder;
@@ -66,6 +69,7 @@ pub mod winding;
 pub use nav_mesh::{NavMesh, NavPolygon};
 pub use nav_region::Solid;
 pub use nav_search::{MeshRoute, MeshSearch, SearchError};
+pub use nav_tiles::TiledNavMesh;
 pub use nav_triangulate::TriangulateError;
 pub use path_finder::PathFinder;
 pub use pathing_data::PathingData;

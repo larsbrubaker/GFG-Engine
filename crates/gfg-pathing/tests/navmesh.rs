@@ -9,6 +9,8 @@ mod mesh_tests;
 mod outline_tests;
 #[path = "navmesh/search_tests.rs"]
 mod search_tests;
+#[path = "navmesh/tiles_tests.rs"]
+mod tiles_tests;
 
 use xrpg_pathing::{NavMesh, Point, Polygon};
 

@@ -340,6 +340,20 @@ impl<'a> MeshSearch<'a> {
             .run(&start_polygons)
             .ok_or(SearchError::NoRoute(start, end))?;
         route.dedup();
+        // A point the route passes straight through (a corner of the mesh on a straight
+        // outline, such as where a tile line cuts it) is not a bend: drop it, so a route is the
+        // same whatever cuts the mesh was built in.
+        let mut k = 1;
+        while k + 1 < route.len() {
+            let (a, b, c) = (route[k - 1], route[k], route[k + 1]);
+            let ahead = (b.x as i128 - a.x as i128) * (c.x as i128 - b.x as i128)
+                + (b.y as i128 - a.y as i128) * (c.y as i128 - b.y as i128);
+            if cross(a, b, c) == 0 && ahead > 0 {
+                route.remove(k);
+            } else {
+                k += 1;
+            }
+        }
         let length = route.windows(2).map(|w| distance(w[0], w[1])).sum();
         Ok(MeshRoute {
             points: route,
