@@ -272,7 +272,7 @@ impl TiledNavMesh {
             .map(|(i, t)| ((t.square.min_x, t.square.min_y), i))
             .collect();
         // Each tile in order: an old one kept (its index) or one cut afresh.
-        let mut plan: Vec<Result<usize, Tile>> = Vec::new();
+        let mut plan: Vec<Planned> = Vec::new();
         let mut cut = 0;
         for row in r0..=r1 {
             for column in c0..=c1 {
@@ -293,12 +293,12 @@ impl TiledNavMesh {
                     .get(&(square.min_x, square.min_y))
                     .filter(|&&i| self.tiles[i].square == square && self.tiles[i].inputs == inputs)
                 {
-                    plan.push(Ok(kept));
+                    plan.push(Planned::Kept(kept));
                     continue;
                 }
                 let polygons = cut_tile(&self.boundary, &inputs, self.reach, square)?;
                 cut += 1;
-                plan.push(Err(Tile {
+                plan.push(Planned::Cut(Tile {
                     square,
                     inputs,
                     polygons,
@@ -309,13 +309,20 @@ impl TiledNavMesh {
         self.tiles = plan
             .into_iter()
             .filter_map(|step| match step {
-                Ok(kept) => old_tiles[kept].take(),
-                Err(tile) => Some(tile),
+                Planned::Kept(kept) => old_tiles[kept].take(),
+                Planned::Cut(tile) => Some(tile),
             })
             .collect();
         self.mesh = join_tiles(&self.tiles, size);
         Ok(cut)
     }
+}
+
+/// One tile of a re-cut mesh, in order: an old tile kept as it was (its index among the old
+/// tiles), or one cut afresh because its square or its obstacles changed.
+enum Planned {
+    Kept(usize),
+    Cut(Tile),
 }
 
 /// The tiles' polygons as one mesh, each edge along a tile line split at every corner the other
