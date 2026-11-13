@@ -1,9 +1,9 @@
 //! xrpg-pathing: finding a way through polygons. Given the outlines of a region (outer
 //! boundaries and the holes in them) it plans routes between two points that stay inside the
 //! region, on whole-number coordinates, so a route is the same on every machine. It holds two
-//! planners over the same outlines: the path finder below, which characters walk by today, and
-//! the navigation mesh with its shortest-route search (`nav_*`), which is to replace it
-//! (Docs/Technical/PATHING.md).
+//! planners over the same outlines: the navigation mesh with its shortest-route search
+//! (`nav_*`), which characters walk by (Docs/Technical/PATHING.md), and the path finder below,
+//! which the game keeps only to test a point against outlines (what breaks a line of sight).
 //!
 //! This is a Rust port of the path finder Lars Brubaker wrote for MatterSlice (its `Pathfinding`
 //! project and the polygon helpers under `QuadTree` and `MSClipperLib` that it stands on),
@@ -45,7 +45,8 @@
 //! A `PathFinder` remembers straight links it proved between corners while answering earlier
 //! requests (`network::PathNetwork::clear_temporary`), so the order of requests is part of
 //! "the same requests", unless the caller asks it to forget (`PathFinder::forget_requests`),
-//! as the game does so that a route depends only on the world it is asked in.
+//! so that a route depends only on the outlines it is asked over. A `MeshSearch` remembers
+//! nothing between requests.
 
 pub mod clean;
 pub mod distance_map;

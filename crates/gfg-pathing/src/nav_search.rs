@@ -31,7 +31,7 @@
 //! point nearest it, and the result says so. A start or goal further out than
 //! `nav_triangulate::LARGEST_COORDINATE` is refused, which keeps every product in 128 bits.
 //! Points are located by walking the polygons in
-//! order; a spatial index is for when a measurement asks for one.
+//! order (`NavMesh::polygons_containing`); a spatial index is for when a measurement asks for one.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -283,64 +283,17 @@ impl<'a> MeshSearch<'a> {
 
     /// Whether `point` is inside `polygon` or on its edge.
     fn contains(&self, polygon: usize, point: Point) -> bool {
-        let n = self.mesh.polygons()[polygon].corners.len();
-        (0..n).all(|i| cross(self.corner(polygon, i), self.corner(polygon, i + 1), point) >= 0)
+        self.mesh.contains(polygon, point)
     }
 
-    /// Every polygon `point` is inside or on the edge of, in order.
+    /// Every polygon `point` is inside or on the edge of, in order ([`NavMesh::polygons_containing`]).
     pub fn polygons_containing(&self, point: Point) -> Vec<usize> {
-        (0..self.mesh.polygons().len())
-            .filter(|&p| self.contains(p, point))
-            .collect()
+        self.mesh.polygons_containing(point)
     }
 
-    /// The point of `region`'s polygons nearest `target`, on whole numbers: `target` itself
-    /// when it is inside, else the nearest point of an edge rounded to a whole-number point
-    /// that is inside (or the edge's nearer end when no rounding is). Ties go to the lower
-    /// point.
+    /// The point of `region`'s polygons nearest `target` ([`NavMesh::nearest_point_in_region`]).
     pub fn nearest_point_in_region(&self, region: usize, target: Point) -> Option<Point> {
-        let mut best: Option<(i128, Point)> = None;
-        let mut offer = |candidate: Point| {
-            let (dx, dy) = (
-                candidate.x as i128 - target.x as i128,
-                candidate.y as i128 - target.y as i128,
-            );
-            let key = (dx * dx + dy * dy, candidate);
-            if best.is_none_or(|b| key < b) {
-                best = Some(key);
-            }
-        };
-        for (index, polygon) in self.mesh.polygons().iter().enumerate() {
-            if polygon.region != region {
-                continue;
-            }
-            if self.contains(index, target) {
-                return Some(target);
-            }
-            for i in 0..polygon.corners.len() {
-                let (a, b) = (self.corner(index, i), self.corner(index, i + 1));
-                offer(a);
-                // Coordinates below 2^31 (`find_route` refuses others) keep these in 128 bits.
-                let (ex, ey) = (b.x as i128 - a.x as i128, b.y as i128 - a.y as i128);
-                let length2 = ex * ex + ey * ey;
-                let along =
-                    (target.x as i128 - a.x as i128) * ex + (target.y as i128 - a.y as i128) * ey;
-                if length2 == 0 || along <= 0 || along >= length2 {
-                    continue;
-                }
-                let (fx, fy) = (
-                    a.x as i128 + (ex * along).div_euclid(length2),
-                    a.y as i128 + (ey * along).div_euclid(length2),
-                );
-                for (x, y) in [(fx, fy), (fx + 1, fy), (fx, fy + 1), (fx + 1, fy + 1)] {
-                    let candidate = Point::new(x as i64, y as i64);
-                    if self.contains(index, candidate) {
-                        offer(candidate);
-                    }
-                }
-            }
-        }
-        best.map(|(_, point)| point)
+        self.mesh.nearest_point_in_region(region, target)
     }
 
     /// The shortest route from `start` to `goal`, or to the reachable point nearest `goal`
