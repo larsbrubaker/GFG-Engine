@@ -31,7 +31,7 @@
 //!
 //! What was left behind, and why: the original's quadtrees and k-d tree only sped up lookups
 //! that are done here by walking the polygons in order, which gives the same answers; a
-//! spatial index goes back in when a measurement asks for one (Docs/ROADMAP.md). Its debug
+//! spatial index goes back in when a measurement asks for one (Todo/PATHING.md). Its debug
 //! file writing and its thin-wall merging, which the path finder does not use, were not
 //! brought over.
 //!
