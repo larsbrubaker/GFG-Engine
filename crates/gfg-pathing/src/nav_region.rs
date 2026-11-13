@@ -23,8 +23,8 @@
 //! obstacle covers there stays blocked.
 
 use clipper2_rust::{
-    difference_64, inflate_paths_64, union_subjects_64, EndType, FillRule, JoinType, Path64,
-    Paths64, Point64,
+    difference_64, inflate_paths_64, intersect_64, union_subjects_64, EndType, FillRule, JoinType,
+    Path64, Paths64, Point64,
 };
 
 use crate::nav_repair::repair_crossings;
@@ -154,4 +154,29 @@ pub fn walkable_region_of_solids(
         &blocked,
         FillRule::NonZero,
     )))
+}
+
+/// What `obstacles` cover together, each solid less its own holes, grown by `radius` units with
+/// squared corners (see the header) and kept within `limit`: outer loops counter-clockwise,
+/// holes clockwise, as `path_finder` takes the things to walk around. A radius of zero or less
+/// grows nothing.
+pub fn grown_cover(obstacles: &[Solid], radius: i64, limit: &Polygon) -> Polygons {
+    let blocked = covered(obstacles);
+    let grown = if radius > 0 {
+        inflate_paths_64(
+            &blocked,
+            radius as f64,
+            JoinType::Square,
+            EndType::Polygon,
+            MITER_LIMIT,
+            0.0,
+        )
+    } else {
+        blocked
+    };
+    from_paths(&intersect_64(
+        &grown,
+        &vec![counter_clockwise(limit)],
+        FillRule::NonZero,
+    ))
 }
