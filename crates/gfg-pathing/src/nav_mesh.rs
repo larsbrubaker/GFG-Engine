@@ -1,0 +1,252 @@
+//! The navigation mesh: the walkable region cut into convex polygons that share whole edges, each
+//! knowing its neighbour across every edge. Inside one convex polygon any two points see each
+//! other, so a route only has to choose which polygons to pass through and where to cross their
+//! shared edges; that is the search's work.
+//!
+//! Building it: `nav_region` gives where a walker's centre may stand, `nav_triangulate` cuts
+//! that into triangles, and here neighbouring triangles are merged while the result stays
+//! convex. The merge removes one shared edge at a time, in the order of the edges' end points,
+//! and keeps it out only if both its ends stay convex corners (a straight corner, where a
+//! neighbour's corner meets the edge, counts as convex, so neighbours always share whole
+//! edges). The merged polygons are then put in a canonical form: each starts at its lowest
+//! corner and the list is sorted. The same outlines, listed in any order, give the same mesh
+//! byte for byte.
+//!
+//! Disconnected parts of the region (islands, or rooms with no way between them) are numbered
+//! as regions, so a search can tell at once that no route joins two points. Parts are joined
+//! only across shared edges: two parts that meet at a single point, where obstacles touch, are
+//! separate, as no body passes through a point (`nav_search` keeps to the same rule).
+
+use std::collections::{BTreeMap, VecDeque};
+
+use crate::nav_region::walkable_region;
+use crate::nav_repair::repair_crossings;
+use crate::nav_triangulate::{triangulate_region, Triangles, TriangulateError};
+use crate::point::{Point, Polygon};
+
+/// One convex polygon of a [`NavMesh`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NavPolygon {
+    /// Its corners, indices into [`NavMesh::vertices`], counter-clockwise, lowest first.
+    pub corners: Vec<usize>,
+    /// Across the edge from corner `i` to corner `i + 1`: the neighbouring polygon, or None
+    /// where the edge lies on the region's outline.
+    pub neighbours: Vec<Option<usize>>,
+    /// Which connected part of the region this polygon belongs to (see [`NavMesh::region_count`]).
+    pub region: usize,
+}
+
+/// A walkable region as convex polygons.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct NavMesh {
+    vertices: Vec<Point>,
+    polygons: Vec<NavPolygon>,
+    region_count: usize,
+}
+
+/// Twice the signed area of the triangle `a`, `b`, `c`: positive when it turns left.
+pub(crate) fn cross(a: Point, b: Point, c: Point) -> i128 {
+    // Widened before subtracting, so no pair of `i64` points overflows.
+    let (abx, aby) = (b.x as i128 - a.x as i128, b.y as i128 - a.y as i128);
+    let (acx, acy) = (c.x as i128 - a.x as i128, c.y as i128 - a.y as i128);
+    abx * acy - aby * acx
+}
+
+impl NavMesh {
+    /// The mesh for a walker of `agent_radius` units: inside `boundaries`, outside
+    /// `obstacles`, keeping the radius from both (`nav_region::walkable_region`).
+    pub fn build(
+        boundaries: &[Polygon],
+        obstacles: &[Polygon],
+        agent_radius: i64,
+    ) -> Result<NavMesh, TriangulateError> {
+        NavMesh::from_region(&walkable_region(boundaries, obstacles, agent_radius))
+    }
+
+    /// The mesh over a region as clipper2-rust gives one: outer loops counter-clockwise, holes
+    /// clockwise, inside where the winding number is not zero. Edges that cross after
+    /// clipper2-rust rounded them are bent to meet first (`nav_repair`).
+    pub fn from_region(region: &[Polygon]) -> Result<NavMesh, TriangulateError> {
+        let region = repair_crossings(region);
+        Ok(NavMesh::from_triangles(triangulate_region(&region)?))
+    }
+
+    fn from_triangles(triangles: Triangles) -> NavMesh {
+        let merged = merge_convex(&triangles);
+        let mut polygons: Vec<Vec<usize>> = merged
+            .into_iter()
+            .map(|mut corners| {
+                let lowest = (0..corners.len()).min_by_key(|&i| corners[i]).unwrap_or(0);
+                corners.rotate_left(lowest);
+                corners
+            })
+            .collect();
+        polygons.sort();
+
+        // Only the corners some polygon uses, renumbered in their sorted order.
+        let mut used = vec![false; triangles.points.len()];
+        for &corner in polygons.iter().flatten() {
+            used[corner] = true;
+        }
+        let mut renumber = vec![usize::MAX; used.len()];
+        let mut vertices = Vec::new();
+        for (index, point) in triangles.points.iter().enumerate() {
+            if used[index] {
+                renumber[index] = vertices.len();
+                vertices.push(*point);
+            }
+        }
+        for corner in polygons.iter_mut().flatten() {
+            *corner = renumber[*corner];
+        }
+
+        let mut owner = BTreeMap::new();
+        for (index, corners) in polygons.iter().enumerate() {
+            for i in 0..corners.len() {
+                owner.insert((corners[i], corners[(i + 1) % corners.len()]), index);
+            }
+        }
+        let mut nav_polygons: Vec<NavPolygon> = polygons
+            .into_iter()
+            .map(|corners| {
+                let neighbours = (0..corners.len())
+                    .map(|i| {
+                        owner
+                            .get(&(corners[(i + 1) % corners.len()], corners[i]))
+                            .copied()
+                    })
+                    .collect();
+                NavPolygon {
+                    corners,
+                    neighbours,
+                    region: usize::MAX,
+                }
+            })
+            .collect();
+
+        let mut region_count = 0;
+        for start in 0..nav_polygons.len() {
+            if nav_polygons[start].region != usize::MAX {
+                continue;
+            }
+            nav_polygons[start].region = region_count;
+            let mut queue = VecDeque::from([start]);
+            while let Some(index) = queue.pop_front() {
+                for i in 0..nav_polygons[index].neighbours.len() {
+                    if let Some(next) = nav_polygons[index].neighbours[i] {
+                        if nav_polygons[next].region == usize::MAX {
+                            nav_polygons[next].region = region_count;
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+            region_count += 1;
+        }
+
+        NavMesh {
+            vertices,
+            polygons: nav_polygons,
+            region_count,
+        }
+    }
+
+    /// Every polygon corner, sorted by position.
+    pub fn vertices(&self) -> &[Point] {
+        &self.vertices
+    }
+
+    pub fn polygons(&self) -> &[NavPolygon] {
+        &self.polygons
+    }
+
+    /// How many separate parts the walkable region has: no route joins two of them.
+    pub fn region_count(&self) -> usize {
+        self.region_count
+    }
+
+    /// A polygon's corners as points, counter-clockwise.
+    pub fn polygon_points(&self, polygon: usize) -> Polygon {
+        self.polygons
+            .get(polygon)
+            .map(|p| p.corners.iter().map(|&c| self.vertices[c]).collect())
+            .unwrap_or_default()
+    }
+}
+
+/// The triangles merged into convex polygons: each shared edge, in the order of its end points,
+/// is removed when both its ends stay convex. The polygons come back in no particular order.
+fn merge_convex(triangles: &Triangles) -> Vec<Vec<usize>> {
+    let points = &triangles.points;
+    let mut polygons: Vec<Option<Vec<usize>>> = triangles
+        .triangles
+        .iter()
+        .map(|t| Some(t.to_vec()))
+        .collect();
+    let mut owner: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    let mut shared = Vec::new();
+    for (index, (corners, outline)) in triangles
+        .triangles
+        .iter()
+        .zip(&triangles.on_outline)
+        .enumerate()
+    {
+        for i in 0..3 {
+            let (a, b) = (corners[i], corners[(i + 1) % 3]);
+            owner.insert((a, b), index);
+            if !outline[i] && a < b {
+                shared.push((a, b));
+            }
+        }
+    }
+    shared.sort();
+
+    for (a, b) in shared {
+        let (Some(&p), Some(&q)) = (owner.get(&(a, b)), owner.get(&(b, a))) else {
+            continue;
+        };
+        if p == q {
+            continue;
+        }
+        let (Some(first), Some(second)) = (polygons[p].as_ref(), polygons[q].as_ref()) else {
+            continue;
+        };
+        let Some(merged) = merge_pair(points, first, second, a, b) else {
+            continue;
+        };
+        owner.remove(&(a, b));
+        owner.remove(&(b, a));
+        for i in 0..merged.len() {
+            owner.insert((merged[i], merged[(i + 1) % merged.len()]), p);
+        }
+        polygons[p] = Some(merged);
+        polygons[q] = None;
+    }
+    polygons.into_iter().flatten().collect()
+}
+
+/// `first` (which runs `a` to `b`) and `second` (which runs `b` to `a`) joined across that edge,
+/// when the result is convex at `a` and at `b`.
+fn merge_pair(
+    points: &[Point],
+    first: &[usize],
+    second: &[usize],
+    a: usize,
+    b: usize,
+) -> Option<Vec<usize>> {
+    let i = first.iter().position(|&c| c == a)?;
+    let j = second.iter().position(|&c| c == b)?;
+    // `first` from `b` round to `a`, then `second` from after `a` round to before `b`.
+    let mut merged: Vec<usize> = (1..=first.len())
+        .map(|k| first[(i + k) % first.len()])
+        .collect();
+    merged.extend((2..second.len()).map(|k| second[(j + k) % second.len()]));
+    let count = merged.len();
+    let at_a = first.len() - 1;
+    let convex_at = |k: usize| {
+        let prev = points[merged[(k + count - 1) % count]];
+        let next = points[merged[(k + 1) % count]];
+        cross(prev, points[merged[k]], next) >= 0
+    };
+    (convex_at(0) && convex_at(at_a)).then_some(merged)
+}
