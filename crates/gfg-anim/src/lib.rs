@@ -21,6 +21,8 @@
 //! - `clip`: `Clip`, its `Track`s (which name bones, so a clip is not tied to one skeleton's
 //!   bone order) and their keyed `Channel`s; `Clip::bind` resolves the names against one
 //!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail.
+//! - `reach`: how far from its root joint any pose of a skeleton's clips can carry a vertex
+//!   (`joint_reach`, `Reach`), so a renderer can bound a posed figure without posing it.
 //! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
 //!   skeleton's) read from a `.glb`, the clips of a file with no skin, and the turn from glTF's
 //!   axes to the game's (`GLTF_TO_GAME`). Its header says how glTF's Y-up frame becomes the
@@ -46,6 +48,7 @@ mod gltf_read;
 mod gltf_skin;
 mod gltf_skin_weights;
 mod pose;
+mod reach;
 mod skeleton;
 
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
@@ -57,4 +60,5 @@ pub use gltf_read::{
 };
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights};
 pub use pose::{check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE};
+pub use reach::{joint_reach, JointReach, Reach};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};

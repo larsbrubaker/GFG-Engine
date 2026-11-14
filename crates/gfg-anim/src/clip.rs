@@ -8,7 +8,7 @@ use glam::{Quat, Vec3};
 
 use crate::error::AnimError;
 use crate::pose::{lerp_vec3, nlerp_quat, Pose};
-use crate::skeleton::{scale_problem, Extent, Skeleton, Transform};
+use crate::skeleton::{scale_problem, Skeleton, Transform};
 
 /// How a channel moves between two keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -94,26 +94,8 @@ impl Clip {
             });
         }
         let rest = skeleton.rest_pose().locals;
-        // The farthest each bone's placement reaches anywhere in the clip: sampling blends
-        // between keys and never leaves their range, and blending uniform scales keeps them
-        // uniform, so the rest and the keys bound it.
-        let mut extents: Vec<Extent> = rest.iter().map(Extent::of).collect();
-        for track in &tracks {
-            let Some(extent) = extents.get_mut(track.joint) else {
-                continue;
-            };
-            let translations = track
-                .translation
-                .as_ref()
-                .map_or(&[][..], |c| &c.values[..]);
-            let scales = track.scale.as_ref().map_or(&[][..], |c| &c.values[..]);
-            for value in translations {
-                extent.translation = extent.translation.max(value.length());
-            }
-            for value in scales {
-                extent.scale = extent.scale.max(value.abs().max_element());
-            }
-        }
+        // The farthest each bone's placement reaches anywhere in the clip (`Skeleton::extents`).
+        let extents = skeleton.extents(track_keys(&tracks), Vec3::ZERO);
         if let Some((bone, why)) = skeleton.skin_out_of_reach(&extents) {
             return Err(AnimError(format!(
                 "clip \"{clip}\", bone \"{bone}\": in this clip {why}, past what the renderer's \
@@ -227,6 +209,21 @@ fn check_keys(times: &[f32], values: usize, duration: f32) -> Result<(), String>
     Ok(())
 }
 
+/// Each of `tracks`' bones (by index) with its translation keys and its scale keys, empty for a
+/// part it leaves at rest.
+fn track_keys(tracks: &[BoundTrack]) -> impl Iterator<Item = (usize, &[Vec3], &[Vec3])> {
+    fn values(channel: &Option<Channel<Vec3>>) -> &[Vec3] {
+        channel.as_ref().map_or(&[][..], |c| &c.values[..])
+    }
+    (tracks.iter()).map(|track| {
+        (
+            track.joint,
+            values(&track.translation),
+            values(&track.scale),
+        )
+    })
+}
+
 /// One track with its bone found.
 #[derive(Clone, PartialEq, Debug)]
 struct BoundTrack {
@@ -260,6 +257,13 @@ impl BoundClip {
     /// How many bones the clip moves: one track each, since `Clip::bind` refuses two for a bone.
     pub fn track_count(&self) -> usize {
         self.tracks.len()
+    }
+
+    /// Each track's bone (by index) with its translation keys and its scale keys, empty for a
+    /// part it leaves at rest: everything a sample of this clip can place that bone at
+    /// (`reach.rs`).
+    pub(crate) fn keys(&self) -> impl Iterator<Item = (usize, &[Vec3], &[Vec3])> {
+        track_keys(&self.tracks)
     }
 
     /// The pose at `time` seconds into `out`, one placement per bone of the skeleton it was

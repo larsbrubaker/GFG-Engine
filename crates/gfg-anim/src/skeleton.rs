@@ -69,16 +69,6 @@ pub(crate) struct Extent {
     pub scale: f32,
 }
 
-impl Extent {
-    /// The extent of one placement.
-    pub(crate) fn of(placement: &Transform) -> Extent {
-        Extent {
-            translation: placement.translation.length(),
-            scale: placement.scale.abs().max_element(),
-        }
-    }
-}
-
 /// The size (Frobenius norm) of a matrix, in `f64` so that it cannot overflow.
 fn norm(matrix: Mat4) -> f64 {
     matrix
@@ -248,11 +238,7 @@ impl Skeleton {
             inverse_bind,
             root,
         };
-        let rest: Vec<Extent> = skeleton
-            .joints
-            .iter()
-            .map(|j| Extent::of(&j.rest))
-            .collect();
+        let rest = skeleton.extents([], Vec3::ZERO);
         if let Some((bone, why)) = skeleton.skin_out_of_reach(&rest) {
             return Err(AnimError(format!(
                 "skeleton \"{}\", bone \"{bone}\": at rest {why}, past what the renderer's \
@@ -278,17 +264,9 @@ impl Skeleton {
     /// affine). So a pose whose placements keep within `extents` gives finite skin matrices.
     pub(crate) fn skin_out_of_reach(&self, extents: &[Extent]) -> Option<(&str, String)> {
         let root = norm(self.root);
-        // Each bone's (S, T), in the bones' order.
-        let mut reach: Vec<(f64, f64)> = Vec::with_capacity(self.joints.len());
-        let joints = self.joints.iter().zip(&self.inverse_bind).zip(extents);
-        for ((joint, bind), extent) in joints {
-            let (parent_scale, parent_offset) = joint
-                .parent
-                .and_then(|parent| reach.get(usize::from(parent)).copied())
-                .unwrap_or((1.0, 0.0));
-            let scale = parent_scale * f64::from(extent.scale);
-            let offset = parent_offset + parent_scale * f64::from(extent.translation);
-            reach.push((scale, offset));
+        let reach = self.chain_reach(extents);
+        let joints = self.joints.iter().zip(&self.inverse_bind).zip(reach);
+        for ((joint, bind), (scale, offset)) in joints {
             let placed = 3f64.sqrt() * scale + offset + 1.0;
             let rooted = root * placed;
             let skinned = rooted * norm(*bind);
@@ -304,6 +282,60 @@ impl Skeleton {
             }
         }
         None
+    }
+
+    /// Each bone's extent (`Extent`) over its rest and `keys` (a bone by index, its translation
+    /// keys and its scale keys; a bone the skeleton lacks is passed over), a root bone's
+    /// translation measured from `centre`: what `Clip::bind` checks a clip by (from the origin)
+    /// and `reach.rs` bounds a pose by (from the root bone at rest).
+    pub(crate) fn extents<'a>(
+        &self,
+        keys: impl IntoIterator<Item = (usize, &'a [Vec3], &'a [Vec3])>,
+        centre: Vec3,
+    ) -> Vec<Extent> {
+        let from = |joint: &Joint, at: Vec3| {
+            if joint.parent.is_none() {
+                at - centre
+            } else {
+                at
+            }
+        };
+        let mut extents: Vec<Extent> = (self.joints.iter())
+            .map(|joint| Extent {
+                translation: from(joint, joint.rest.translation).length(),
+                scale: joint.rest.scale.abs().max_element(),
+            })
+            .collect();
+        for (bone, translations, scales) in keys {
+            let (Some(joint), Some(extent)) = (self.joints.get(bone), extents.get_mut(bone)) else {
+                continue;
+            };
+            for at in translations {
+                extent.translation = extent.translation.max(from(joint, *at).length());
+            }
+            for scale in scales {
+                extent.scale = extent.scale.max(scale.abs().max_element());
+            }
+        }
+        extents
+    }
+
+    /// Each bone's (S, T) when each bone's placement relative to its parent stays within
+    /// `extents[bone]`, in the bones' order (`skin_out_of_reach` says what they bound): `S` the
+    /// largest its scale in the skeleton's space gets, `T` the furthest its joint stands from
+    /// where its root's translation is measured from.
+    pub(crate) fn chain_reach(&self, extents: &[Extent]) -> Vec<(f64, f64)> {
+        let mut reach: Vec<(f64, f64)> = Vec::with_capacity(self.joints.len());
+        for (joint, extent) in self.joints.iter().zip(extents) {
+            let (parent_scale, parent_offset) = joint
+                .parent
+                .and_then(|parent| reach.get(usize::from(parent)).copied())
+                .unwrap_or((1.0, 0.0));
+            let scale = parent_scale * f64::from(extent.scale);
+            let offset = parent_offset + parent_scale * f64::from(extent.translation);
+            reach.push((scale, offset));
+        }
+        reach
     }
 
     /// The skeleton's name, as its file gives it.

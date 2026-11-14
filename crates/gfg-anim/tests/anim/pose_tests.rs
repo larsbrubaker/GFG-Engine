@@ -202,3 +202,34 @@ fn a_bind_off_the_rest_is_refused_naming_the_bone() {
     let error = check_bound_at_rest(&moved).expect_err("refused");
     assert!(error.0.contains("(the bone \"base\" moves"), "{error}");
 }
+
+/// A blend never carries a bone past either pose: `t` below 0 (or not a number) is the first,
+/// above 1 the second, so a blend stays within the keys the reach of a pose is found from.
+#[test]
+fn a_blend_past_either_end_is_held_at_that_end() {
+    let pose = |x: f32, scale: f32| Pose {
+        locals: vec![Transform {
+            translation: Vec3::new(x, 0.0, 0.0),
+            rotation: yaw(x * 10.0),
+            scale: Vec3::splat(scale),
+        }],
+    };
+    let (a, b) = (pose(1.0, 1.0), pose(3.0, 2.0));
+    let mut out = Pose::default();
+    for (t, end) in [
+        (-1.0, &a),
+        (f32::NAN, &a),
+        (f32::NEG_INFINITY, &a),
+        (2.0, &b),
+        (f32::INFINITY, &b),
+    ] {
+        Pose::blend(&a, &b, t, &mut out).expect("same bone counts");
+        let got = out.locals[0];
+        assert!(
+            near(got.translation, end.locals[0].translation)
+                && near(got.scale, end.locals[0].scale)
+                && same_turn(got.rotation, end.locals[0].rotation),
+            "a blend at {t} gave {got:?}"
+        );
+    }
+}

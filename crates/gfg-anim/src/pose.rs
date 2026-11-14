@@ -21,7 +21,10 @@ pub struct Pose {
 impl Pose {
     /// `a` moved `t` of the way towards `b` (0 is `a`, 1 is `b`), into `out`: translation and
     /// scale straight between the two, rotation by a normalised blend along the shorter arc, so
-    /// a bone never swings the long way round. Refuses two poses of different bone counts.
+    /// a bone never swings the long way round. `t` is held to 0..=1 (a `t` that is not a number
+    /// is 0): a blend never carries a bone past either pose, so no translation or scale passes
+    /// the clips' keys and the reach found from them (`reach.rs`) holds for every blend. Refuses
+    /// two poses of different bone counts.
     /// `out` is a pose of its own, never `a` or `b` (the borrows refuse it), so blending one
     /// layer over another takes two buffers used in turn.
     pub fn blend(a: &Pose, b: &Pose, t: f32, out: &mut Pose) -> Result<(), AnimError> {
@@ -33,6 +36,7 @@ impl Pose {
                 b.locals.len()
             )));
         }
+        let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         out.locals.clear();
         out.locals
             .extend(a.locals.iter().zip(&b.locals).map(|(a, b)| Transform {
