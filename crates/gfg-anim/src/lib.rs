@@ -27,7 +27,9 @@
 //!   that parses panics the reader. The game's loader and the art bake read rigs through this
 //!   one reader. `gltf_parse` turns bytes into a checked document (`parse_glb`, the parse for
 //!   any reader of a glb), `gltf_skin` lays out the skin's joints and `gltf_clips` reads
-//!   the animations.
+//!   the animations. `gltf_skin_weights` reads a skinned primitive's bones and weights per
+//!   vertex, and `check_accessor`, which every read of a glb's binary data goes through first
+//!   (the renderer's loader's too), is public so that no reader panics the glTF crate.
 //!
 //! Rules that span the files: a bone is found by name only when a clip is bound; after that
 //! everything is by index, in the skeleton's order, where a parent always comes before its
@@ -41,12 +43,17 @@ mod gltf_clips;
 mod gltf_parse;
 mod gltf_read;
 mod gltf_skin;
+mod gltf_skin_weights;
 mod pose;
 mod skeleton;
 
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
 pub use error::AnimError;
 pub use gltf_parse::{glb_buffers, parse_glb};
-pub use gltf_read::{gltf_to_game, read_clips, read_rig, read_rig_from, Rig, GLTF_TO_GAME};
+pub use gltf_read::{
+    check_accessor, gltf_to_game, read_clips, read_rig, read_rig_from, Expect, Integers, Rig,
+    GLTF_TO_GAME,
+};
+pub use gltf_skin_weights::{read_skin_weights, BoneWeights};
 pub use pose::{model_matrices, skin_matrices, Pose};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};

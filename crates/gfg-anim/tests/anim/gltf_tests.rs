@@ -166,6 +166,11 @@ fn a_clip_reads_its_keys_and_duration() {
     // It plays on the rig: halfway between the first two keys the forearm is half turned and
     // the upper arm still holds its first key.
     let bound = clip.bind(&rig.skeleton).expect("the clip binds to its rig");
+    assert_eq!(
+        bound.track_count(),
+        2,
+        "it moves the forearm and the upper arm"
+    );
     let mut pose = Pose::default();
     bound.sample(0.25, false, &mut pose);
     let half = Quat::from_rotation_z(22.5f32.to_radians());

@@ -139,22 +139,36 @@ pub(crate) fn node_label(node: &gltf::Node) -> String {
     }
 }
 
-/// What an accessor must be for one read: its shape, the component types it may use (an
-/// integer one only normalised) and, when it is known, its count.
-pub(crate) struct Expect<'e> {
+/// How an accessor's integer components are read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Integers {
+    /// As fractions of the type's range, so the accessor must be marked normalised: a rotation
+    /// key's or a weight's integers, a texture coordinate's.
+    Normalised,
+    /// As whole numbers, so the accessor must not be marked normalised: a vertex's bones, a
+    /// primitive's indices.
+    Plain,
+}
+
+/// What an accessor must be for one read: its shape, the component types it may use, how
+/// those of them that are integers are read, and, when it is known, its count.
+#[derive(Clone, Copy, Debug)]
+pub struct Expect<'e> {
     pub dimensions: Dimensions,
     pub types: &'e [DataType],
+    pub integers: Integers,
     pub count: Option<usize>,
 }
 
 /// Refuses, in words that start with `what`, an accessor the glTF crate cannot read without
 /// panicking or that is not what this read expects: sparse, of another shape or component
-/// type, an integer type not normalised, no items or a count other than the expected one, a
+/// type, an integer type normalised or not against `Expect::integers`, no items or a count other than the expected one, a
 /// buffer view that runs past the end of its buffer (`check_view`), components off a multiple
 /// of their size, or items that would run past the end of their buffer view. Passing here,
-/// reading it cannot panic: what is left to fail (a missing buffer) the crate reports as
-/// nothing, which callers refuse.
-pub(crate) fn check_accessor(
+/// reading it cannot panic: what is left to fail (a missing buffer, or no buffer view, which
+/// glTF reads as zeros) the crate reports as nothing, which callers refuse. Every read of a
+/// glb's binary data, here and in the renderer's loader, goes through this first.
+pub fn check_accessor(
     accessor: &gltf::Accessor,
     what: &str,
     expect: &Expect,
@@ -171,8 +185,18 @@ pub(crate) fn check_accessor(
             expect.dimensions, expect.types
         ));
     }
-    if data_type != DataType::F32 && !accessor.normalized() {
-        return refuse(format!("are {data_type:?} not marked normalised"));
+    if data_type != DataType::F32 {
+        match (expect.integers, accessor.normalized()) {
+            (Integers::Normalised, false) => {
+                return refuse(format!("are {data_type:?} not marked normalised"))
+            }
+            (Integers::Plain, true) => {
+                return refuse(format!(
+                    "are {data_type:?} marked normalised, where whole numbers are read"
+                ))
+            }
+            _ => {}
+        }
     }
     let count = accessor.count();
     if count == 0 {

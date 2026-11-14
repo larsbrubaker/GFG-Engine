@@ -17,7 +17,7 @@ use glam::{Mat4, Quat, Vec3};
 use gltf::accessor::{DataType, Dimensions};
 
 use crate::error::AnimError;
-use crate::gltf_read::{check_accessor, node_label, Expect};
+use crate::gltf_read::{check_accessor, node_label, Expect, Integers};
 use crate::skeleton::{scale_problem, Joint, Transform, MAX_JOINTS};
 
 /// How far a joint written as a matrix may differ, entry by entry, from the matrix its
@@ -271,6 +271,7 @@ impl<'a> SkinLayout<'a> {
         let expect = Expect {
             dimensions: Dimensions::Mat4,
             types: &[DataType::F32],
+            integers: Integers::Normalised,
             count: Some(joints),
         };
         check_accessor(&accessor, &what, &expect, buffers)?;

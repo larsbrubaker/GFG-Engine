@@ -12,6 +12,8 @@ mod pose_tests;
 mod sample_tests;
 #[path = "anim/skeleton_tests.rs"]
 mod skeleton_tests;
+#[path = "anim/skin_weight_tests.rs"]
+mod skin_weight_tests;
 #[path = "anim/test_glb.rs"]
 mod test_glb;
 

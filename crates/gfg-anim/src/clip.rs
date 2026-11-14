@@ -257,6 +257,11 @@ impl BoundClip {
         self.duration
     }
 
+    /// How many bones the clip moves: one track each, since `Clip::bind` refuses two for a bone.
+    pub fn track_count(&self) -> usize {
+        self.tracks.len()
+    }
+
     /// The pose at `time` seconds into `out`, one placement per bone of the skeleton it was
     /// bound to. A looping clip wraps `time` into its duration (a negative time counts back from
     /// the end); a one-shot holds its first placement before the start and its last after the

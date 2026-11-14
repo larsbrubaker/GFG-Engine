@@ -4,8 +4,10 @@
 //! bounds), so a file whose index is past the end, or that has no accessors, would panic it.
 //! `parse_glb` therefore parses without validating, checks every index the validation follows
 //! blindly, refuses in words, and only then validates, turning the crate's findings into an
-//! `AnimError`. It also refuses nodes that do not form a tree (a node with two parents, a node
-//! that is its own child, a loop), which the crate allows, so any walk down the nodes ends.
+//! `AnimError`. It refuses an image with no source, or in a buffer view with no type (the
+//! crate panics asking an image for its source). It also refuses nodes that do not form a tree
+//! (a node with two parents, a node that is its own child, a loop), which the crate allows, so
+//! any walk down the nodes ends.
 //! After it, every index in the document is in range, every enumerated value known and the
 //! nodes a forest, except an animation channel's target, which the crate never validates:
 //! `gltf_clips.rs` checks that before it reads one. `glb_buffers` then hands the binary chunk to
@@ -23,6 +25,7 @@ pub fn parse_glb(bytes: &[u8]) -> Result<gltf::Gltf, AnimError> {
     let json = document.into_json();
     check_validated_indices(&json)?;
     check_node_tree(&json)?;
+    check_image_sources(&json)?;
     let document = gltf::Document::from_json(json)
         .map_err(|e| AnimError(format!("the file breaks the glTF rules: {e}")))?;
     Ok(gltf::Gltf { document, blob })
@@ -60,6 +63,29 @@ fn check_validated_indices(json: &gltf::json::Root) -> Result<(), AnimError> {
                     return Err(at("a morph target", index.value()));
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses an image the glTF crate cannot say the source of without panicking: one with
+/// neither an address nor a buffer view, and one in a buffer view with no `mimeType`.
+fn check_image_sources(json: &gltf::json::Root) -> Result<(), AnimError> {
+    for (index, image) in json.images.iter().enumerate() {
+        match (&image.buffer_view, &image.uri, &image.mime_type) {
+            (None, None, _) => {
+                return Err(AnimError(format!(
+                    "image {index} has neither a buffer view nor an address: an image says \
+                     where its bytes are"
+                )))
+            }
+            (Some(_), _, None) => {
+                return Err(AnimError(format!(
+                    "image {index} lies in a buffer view with no mimeType: an image in the \
+                     file says what it is"
+                )))
+            }
+            _ => {}
         }
     }
     Ok(())

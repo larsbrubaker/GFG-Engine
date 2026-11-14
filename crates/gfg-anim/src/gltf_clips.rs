@@ -20,7 +20,7 @@ use gltf::json::validation::Checked;
 
 use crate::clip::{Channel, Clip, Interpolation, Track};
 use crate::error::AnimError;
-use crate::gltf_read::{check_accessor, node_label, Expect};
+use crate::gltf_read::{check_accessor, node_label, Expect, Integers};
 use crate::gltf_skin::SkinLayout;
 
 /// Every animation as a clip, under the skin's rules when there is one.
@@ -162,6 +162,7 @@ fn read_keys<'a, 's>(
     let times = Expect {
         dimensions: Dimensions::Scalar,
         types: &[DataType::F32],
+        integers: Integers::Normalised,
         count: None,
     };
     check_accessor(&input, &format!("{at}: key times"), &times, buffers)?;
@@ -175,11 +176,13 @@ fn read_keys<'a, 's>(
                 DataType::I16,
                 DataType::U16,
             ],
+            integers: Integers::Normalised,
             count: Some(input.count()),
         },
         Property::Translation | Property::Scale => Expect {
             dimensions: Dimensions::Vec3,
             types: &[DataType::F32],
+            integers: Integers::Normalised,
             count: Some(input.count()),
         },
         Property::MorphTargetWeights => {
