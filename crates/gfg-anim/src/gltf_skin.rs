@@ -5,11 +5,12 @@
 //! skeleton's root frame carries) and the skeleton's name: the skin's, else the armature's.
 //!
 //! What it refuses, naming the skin and the node: two skins in one file, a skin with no joints
-//! or more than `MAX_JOINTS`, a joint with no name or a repeated name, more than one root joint,
-//! a joint under a node that is not a joint, joints not all beneath the root joint, nodes that
-//! loop, a skin with no name above an armature with none, a joint's rest placement that is not
-//! finite, has a negative or uneven scale, or is a matrix with a shear, and inverse binds that are
-//! not one 4×4 float matrix per joint (`check_accessor`).
+//! or more than `MAX_JOINTS`, a joint with no name or a repeated name, more than one root joint
+//! (saying that a second root often holds a vertex bound to no bone), a joint under a node that
+//! is not a joint, joints not all beneath the root joint, nodes that loop, a skin with no name
+//! above an armature with none, a joint's rest placement that is not finite, has a negative or
+//! uneven scale, or is a matrix with a shear, and inverse binds that are not one 4×4 float
+//! matrix per joint (`check_accessor`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -163,11 +164,22 @@ impl<'a> SkinLayout<'a> {
         }
         let root = match roots.as_slice() {
             [root] => root.clone(),
+            [] => {
+                return Err(AnimError(format!(
+                    "{label} has no root joint: a skin has one root joint, with every other joint \
+                     beneath it"
+                )))
+            }
             _ => {
                 let names: Vec<String> = roots.iter().map(node_label).collect();
+                // A file whose mesh has a vertex weighted to no bone is often written with a
+                // joint of its own, with no parent, holding that vertex: say so, since the
+                // second root is then not the mistake the modeller made.
                 return Err(AnimError(format!(
                     "{label} has {} root joints ({}): a skin has one root joint, with every other \
-                 joint beneath it",
+                     joint beneath it (a second root joint beside the skeleton's root often means \
+                     a vertex bound to no bone, given a joint of its own: weight every vertex to \
+                     a bone of the skeleton)",
                     roots.len(),
                     names.join(", ")
                 )));

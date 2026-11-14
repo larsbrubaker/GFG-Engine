@@ -291,7 +291,13 @@ fn each_file_the_reader_cannot_trust_is_refused_by_name() {
                 f.nodes[1] = r#"{"name":"Upper","translation":[0,1,0]}"#.to_string();
                 f.nodes[2] = r#"{"name":"Armature","children":[0,1]}"#.to_string();
             }),
-            &["2 root joints", "node \"Forearm\"", "node \"Upper\""],
+            &[
+                "2 root joints",
+                "node \"Forearm\"",
+                "node \"Upper\"",
+                "a second root joint beside the skeleton's root often means a vertex bound to no \
+                 bone",
+            ],
         ),
         (
             "a skin and an armature with no name",

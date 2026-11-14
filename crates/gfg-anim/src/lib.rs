@@ -16,7 +16,8 @@
 //!   checks its bones once when it is made (parents before children, names unique, no more
 //!   than `MAX_JOINTS`, one inverse bind matrix per bone). Start there.
 //! - `pose`: `Pose`, every bone's local placement, and what is computed from one: two poses
-//!   blended, the bones' placements in the skeleton's space, the skin matrices.
+//!   blended, the bones' placements in the skeleton's space, the skin matrices, and the check
+//!   that a mesh is bound at its skeleton's rest (`check_bound_at_rest`).
 //! - `clip`: `Clip`, its `Track`s (which name bones, so a clip is not tied to one skeleton's
 //!   bone order) and their keyed `Channel`s; `Clip::bind` resolves the names against one
 //!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail.
@@ -55,5 +56,5 @@ pub use gltf_read::{
     GLTF_TO_GAME,
 };
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights};
-pub use pose::{model_matrices, skin_matrices, Pose};
+pub use pose::{check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};

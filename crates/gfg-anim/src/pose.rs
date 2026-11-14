@@ -1,6 +1,8 @@
 //! A pose, every bone's placement relative to its parent, and what is computed from one: two
 //! poses blended (a walk easing into a run), the bones' placements in the skeleton's own space
-//! (`model_matrices`) and the skin matrices a skinned mesh is drawn with (`skin_matrices`).
+//! (`model_matrices`) and the skin matrices a skinned mesh is drawn with (`skin_matrices`),
+//! with the check that a mesh is bound at its skeleton's rest (`check_bound_at_rest`), which the
+//! renderer's loader and the art bake both make, so they refuse one file in one message.
 //! A pose comes from `Skeleton::rest_pose` or from sampling a clip (`clip.rs`); the
 //! interpolation helpers here are the ones sampling uses between two keys, so a blend and a
 //! keyframe step turn a bone the same way.
@@ -115,4 +117,34 @@ pub fn skin_matrices(
         *matrix = root * *matrix * *inverse_bind;
     }
     Ok(())
+}
+
+/// How far, entry by entry, a skin matrix at the skeleton's rest may be from the identity: a
+/// tenth of a millimetre in its translation.
+pub const REST_TOLERANCE: f32 = 1e-4;
+
+/// Refuses a skeleton whose skin matrices at its rest pose are not the identity within
+/// `REST_TOLERANCE`, naming the first bone (in the skeleton's order) that moves its vertices at
+/// rest. A mesh drawn at rest must be where its bones put it, so a mesh bound in another pose
+/// than its skeleton's rest, or a skeleton whose root frame and inverse binds do not undo each
+/// other, is refused.
+pub fn check_bound_at_rest(skeleton: &Skeleton) -> Result<(), AnimError> {
+    let mut at_rest = Vec::new();
+    skin_matrices(skeleton, &skeleton.rest_pose(), &mut at_rest)?;
+    let identity = Mat4::IDENTITY.to_cols_array();
+    let moved = skeleton.joints().iter().zip(&at_rest).find(|(_, m)| {
+        m.to_cols_array()
+            .iter()
+            .zip(&identity)
+            .any(|(a, b)| (a - b).abs() > REST_TOLERANCE)
+    });
+    match moved {
+        Some((joint, _)) => Err(AnimError(format!(
+            "the skin of \"{}\" is bound in another pose than its skeleton's rest (the bone \
+             \"{}\" moves its vertices at rest): export it at the rest position",
+            skeleton.name(),
+            joint.name
+        ))),
+        None => Ok(()),
+    }
 }

@@ -170,7 +170,7 @@ pub fn glb_buffers(gltf: &gltf::Gltf) -> Result<Vec<&[u8]>, AnimError> {
                 let shown: String = uri.chars().take(ADDRESS_SHOWN).collect();
                 let more = if shown.len() < uri.len() { "…" } else { "" };
                 Err(AnimError(format!(
-                    "buffer {} lies outside the file, at \"{shown}{more}\": a rig keeps \
+                    "buffer {} lies outside the file, at \"{shown}{more}\": a mesh file keeps \
                      everything inside its glb",
                     buffer.index()
                 )))

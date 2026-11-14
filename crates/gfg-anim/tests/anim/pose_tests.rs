@@ -1,7 +1,10 @@
-// Poses: two blended into one, and the bones' placements and skin matrices computed from one.
+// Poses: two blended into one, the bones' placements and skin matrices computed from one, and the
+// check that a mesh is bound at its skeleton's rest.
 
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{model_matrices, skin_matrices, Pose, Skeleton, Transform};
+use xrpg_anim::{
+    check_bound_at_rest, model_matrices, skin_matrices, Pose, Skeleton, Transform, REST_TOLERANCE,
+};
 
 use super::{arm, joint, near, same_turn, yaw};
 
@@ -150,4 +153,52 @@ fn the_root_frame_places_a_posed_figure_last() {
     // and the root frame then tips that up and moves it: (5, 0, 1) + (0, 0, 2).
     let landed = skin[2].transform_point3(Vec3::new(2.0, 0.0, 0.0));
     assert!(near(landed, Vec3::new(5.0, 0.0, 3.0)), "{landed:?}");
+}
+
+/// A two-bone skeleton whose inverse binds undo its rest pose, the second's translation moved
+/// `off` metres along X.
+fn bound(off: f32) -> Skeleton {
+    let joints = vec![
+        joint("base", None, Vec3::new(0.0, 0.0, 1.0)),
+        joint("top", Some(0), Vec3::new(0.0, 0.0, 0.5)),
+    ];
+    let unbound = Skeleton::new(
+        "post",
+        joints.clone(),
+        vec![Mat4::IDENTITY; 2],
+        Mat4::IDENTITY,
+    )
+    .expect("valid skeleton");
+    let mut world = Vec::new();
+    model_matrices(&unbound, &unbound.rest_pose(), &mut world).expect("the rest pose fits");
+    let mut inverse_bind: Vec<Mat4> = world.iter().map(Mat4::inverse).collect();
+    inverse_bind[1] = Mat4::from_translation(Vec3::new(off, 0.0, 0.0)) * inverse_bind[1];
+    Skeleton::new("post", joints, inverse_bind, Mat4::IDENTITY).expect("valid skeleton")
+}
+
+#[test]
+fn a_skeleton_whose_binds_undo_its_rest_is_bound_at_rest() {
+    assert_eq!(check_bound_at_rest(&bound(0.0)), Ok(()));
+    // Within the tolerance, as an f32 export rounds.
+    assert_eq!(check_bound_at_rest(&bound(REST_TOLERANCE * 0.5)), Ok(()));
+}
+
+#[test]
+fn a_bind_off_the_rest_is_refused_naming_the_bone() {
+    let error = check_bound_at_rest(&bound(REST_TOLERANCE * 2.0)).expect_err("refused");
+    assert_eq!(
+        error.0,
+        "the skin of \"post\" is bound in another pose than its skeleton's rest (the bone \
+         \"top\" moves its vertices at rest): export it at the rest position"
+    );
+    // A root frame that its binds do not undo moves every bone: the first is named.
+    let moved = Skeleton::new(
+        "post",
+        bound(0.0).joints().to_vec(),
+        bound(0.0).inverse_bind().to_vec(),
+        Mat4::from_translation(Vec3::new(0.0, 0.0, 1.0)),
+    )
+    .expect("valid skeleton");
+    let error = check_bound_at_rest(&moved).expect_err("refused");
+    assert!(error.0.contains("(the bone \"base\" moves"), "{error}");
 }
