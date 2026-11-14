@@ -1,0 +1,153 @@
+// Poses: two blended into one, and the bones' placements and skin matrices computed from one.
+
+use glam::{Mat4, Quat, Vec3};
+use xrpg_anim::{model_matrices, skin_matrices, Pose, Skeleton, Transform};
+
+use super::{arm, joint, near, same_turn, yaw};
+
+fn matrices_near(a: Mat4, b: Mat4) -> bool {
+    a.to_cols_array()
+        .iter()
+        .zip(b.to_cols_array())
+        .all(|(x, y)| (x - y).abs() < 1e-5)
+}
+
+#[test]
+fn skin_matrices_at_rest_are_the_root_frame_for_matching_binds() {
+    let root = Mat4::from_scale_rotation_translation(
+        Vec3::splat(0.5),
+        Quat::from_rotation_x(0.3),
+        Vec3::new(1.0, 2.0, 3.0),
+    );
+    // Inverse binds that match a turned, scaled rest pose, worked out from that pose.
+    let joints = vec![
+        joint("hips", None, Vec3::new(0.0, 0.0, 1.0)),
+        xrpg_anim::Joint {
+            name: "spine".to_string(),
+            parent: Some(0),
+            rest: Transform {
+                translation: Vec3::new(0.0, 0.2, 0.4),
+                rotation: yaw(30.0),
+                scale: Vec3::splat(1.25),
+            },
+        },
+        joint("head", Some(1), Vec3::new(0.0, 0.0, 0.6)),
+    ];
+    let unbound = Skeleton::new(
+        "body",
+        joints.clone(),
+        vec![Mat4::IDENTITY; 3],
+        Mat4::IDENTITY,
+    )
+    .expect("valid skeleton");
+    let mut world = Vec::new();
+    model_matrices(&unbound, &unbound.rest_pose(), &mut world).expect("the rest pose fits");
+    let inverse_bind: Vec<Mat4> = world.iter().map(Mat4::inverse).collect();
+    let skeleton = Skeleton::new("body", joints, inverse_bind, root).expect("valid skeleton");
+
+    let mut skin = Vec::new();
+    skin_matrices(&skeleton, &skeleton.rest_pose(), &mut skin).expect("the rest pose fits");
+    assert_eq!(skin.len(), 3);
+    for matrix in skin {
+        assert!(matrices_near(matrix, root), "{matrix:?}");
+    }
+}
+
+#[test]
+fn a_child_follows_its_parents_turn() {
+    let skeleton = arm();
+    let mut pose = skeleton.rest_pose();
+    // The shoulder turns a quarter left: the elbow and hand swing from +X to +Y.
+    pose.locals[0].rotation = yaw(90.0);
+    let mut world = Vec::new();
+    model_matrices(&skeleton, &pose, &mut world).expect("the pose fits");
+    let at = |i: usize| world[i].transform_point3(Vec3::ZERO);
+    assert!(near(at(1), Vec3::Y), "{:?}", at(1));
+    assert!(near(at(2), 2.0 * Vec3::Y), "{:?}", at(2));
+    // The skin matrix carries a vertex bound at the hand to where the hand is now.
+    let mut skin = Vec::new();
+    skin_matrices(&skeleton, &pose, &mut skin).expect("the pose fits");
+    let vertex_at_hand = Vec3::new(2.0, 0.0, 0.0);
+    assert!(near(
+        skin[2].transform_point3(vertex_at_hand),
+        2.0 * Vec3::Y
+    ));
+}
+
+#[test]
+fn blending_takes_the_shorter_arc() {
+    let a = Pose {
+        locals: vec![Transform {
+            rotation: yaw(170.0),
+            ..Transform::IDENTITY
+        }],
+    };
+    // -170 degrees is 20 degrees past 170 the short way, through 180. The two quaternions as
+    // made point into opposite half-spaces, so blending them straight would swing 340 degrees
+    // the long way, through 0.
+    assert!(yaw(170.0).dot(yaw(-170.0)) < 0.0);
+    let b = Pose {
+        locals: vec![Transform {
+            translation: Vec3::new(2.0, 0.0, 0.0),
+            rotation: yaw(-170.0),
+            scale: Vec3::splat(3.0),
+        }],
+    };
+    let mut out = Pose::default();
+    Pose::blend(&a, &b, 0.5, &mut out).expect("same bone counts");
+    assert!(
+        same_turn(out.locals[0].rotation, yaw(180.0)),
+        "{:?}",
+        out.locals[0].rotation
+    );
+    assert!(near(out.locals[0].translation, Vec3::new(1.0, 0.0, 0.0)));
+    assert!(near(out.locals[0].scale, Vec3::splat(2.0)));
+    // The ends are the poses themselves.
+    Pose::blend(&a, &b, 0.0, &mut out).expect("same bone counts");
+    assert!(same_turn(out.locals[0].rotation, yaw(170.0)));
+    Pose::blend(&a, &b, 1.0, &mut out).expect("same bone counts");
+    assert!(same_turn(out.locals[0].rotation, yaw(-170.0)));
+}
+
+#[test]
+fn a_pose_that_does_not_fit_is_refused() {
+    let skeleton = arm();
+    let short = Pose {
+        locals: vec![Transform::IDENTITY; 2],
+    };
+    let mut out = Vec::new();
+    let message = skin_matrices(&skeleton, &short, &mut out)
+        .expect_err("two bones do not fit a three-bone skeleton")
+        .to_string();
+    assert!(
+        message.contains("skeleton \"arm\", which has 3"),
+        "{message}"
+    );
+    let mut blended = Pose::default();
+    assert!(Pose::blend(&short, &skeleton.rest_pose(), 0.5, &mut blended).is_err());
+}
+
+#[test]
+fn the_root_frame_places_a_posed_figure_last() {
+    let arm = arm();
+    // The model stands 5 m east and 1 m up, tipped a quarter turn about X.
+    let root = Mat4::from_rotation_translation(
+        Quat::from_rotation_x(90f32.to_radians()),
+        Vec3::new(5.0, 0.0, 1.0),
+    );
+    let skeleton = Skeleton::new(
+        "arm",
+        arm.joints().to_vec(),
+        arm.inverse_bind().to_vec(),
+        root,
+    )
+    .expect("valid skeleton");
+    let mut pose = skeleton.rest_pose();
+    pose.locals[0].rotation = yaw(90.0);
+    let mut skin = Vec::new();
+    skin_matrices(&skeleton, &pose, &mut skin).expect("the pose fits");
+    // A vertex bound at the hand: the turned shoulder carries it to 2 m north in the model,
+    // and the root frame then tips that up and moves it: (5, 0, 1) + (0, 0, 2).
+    let landed = skin[2].transform_point3(Vec3::new(2.0, 0.0, 0.0));
+    assert!(near(landed, Vec3::new(5.0, 0.0, 3.0)), "{landed:?}");
+}

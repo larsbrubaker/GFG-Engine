@@ -1,0 +1,20 @@
+# xrpg-anim: the animation runtime: skeletons, clips sampled at a time into poses, poses
+# blended, and the skin matrices a skinned mesh is drawn with. Presentation math in f32 that the
+# simulation never reads, so xrpg-core never depends on it. No agg-gui, no wgpu: it builds for
+# the browser and tests without a GPU.
+[package]
+name = "xrpg-anim"
+description = "XRPG's animation runtime: skeletons, clips, sampling, blending and skin matrices"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Vectors, quaternions and matrices: the same math types the renderer hands the graphics card.
+glam = { workspace = true }
+
+# The workspace lints: `todo!()` and `unimplemented!()` are refused everywhere (root Cargo.toml).
+[lints]
+workspace = true

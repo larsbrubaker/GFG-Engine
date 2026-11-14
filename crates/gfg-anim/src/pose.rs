@@ -1,0 +1,118 @@
+//! A pose, every bone's placement relative to its parent, and what is computed from one: two
+//! poses blended (a walk easing into a run), the bones' placements in the skeleton's own space
+//! (`model_matrices`) and the skin matrices a skinned mesh is drawn with (`skin_matrices`).
+//! A pose comes from `Skeleton::rest_pose` or from sampling a clip (`clip.rs`); the
+//! interpolation helpers here are the ones sampling uses between two keys, so a blend and a
+//! keyframe step turn a bone the same way.
+
+use glam::{Mat4, Quat, Vec3};
+
+use crate::error::AnimError;
+use crate::skeleton::{Skeleton, Transform};
+
+/// Every bone's placement relative to its parent, in the skeleton's bone order.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Pose {
+    pub locals: Vec<Transform>,
+}
+
+impl Pose {
+    /// `a` moved `t` of the way towards `b` (0 is `a`, 1 is `b`), into `out`: translation and
+    /// scale straight between the two, rotation by a normalised blend along the shorter arc, so
+    /// a bone never swings the long way round. Refuses two poses of different bone counts.
+    /// `out` is a pose of its own, never `a` or `b` (the borrows refuse it), so blending one
+    /// layer over another takes two buffers used in turn.
+    pub fn blend(a: &Pose, b: &Pose, t: f32, out: &mut Pose) -> Result<(), AnimError> {
+        if a.locals.len() != b.locals.len() {
+            return Err(AnimError(format!(
+                "cannot blend a pose of {} bones with one of {}: both must be poses of the same \
+                 skeleton",
+                a.locals.len(),
+                b.locals.len()
+            )));
+        }
+        out.locals.clear();
+        out.locals
+            .extend(a.locals.iter().zip(&b.locals).map(|(a, b)| Transform {
+                translation: lerp_vec3(a.translation, b.translation, t),
+                rotation: nlerp_quat(a.rotation, b.rotation, t),
+                scale: lerp_vec3(a.scale, b.scale, t),
+            }));
+        Ok(())
+    }
+}
+
+/// `a` moved `t` of the way towards `b`, as `a + (b - a) * t`.
+pub(crate) fn lerp_vec3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
+    a + (b - a) * t
+}
+
+/// `a` turned `t` of the way towards `b` along the shorter arc: `b` is negated when the two
+/// point into opposite half-spaces (a quaternion and its negation are the same turn), the four
+/// components are blended straight and the result normalised. Where the blend has no length
+/// (never, for unit quaternions on the shorter arc) `a` is kept.
+pub(crate) fn nlerp_quat(a: Quat, b: Quat, t: f32) -> Quat {
+    let b = if a.dot(b) < 0.0 { -b } else { b };
+    let blended = Quat::from_xyzw(
+        a.x + (b.x - a.x) * t,
+        a.y + (b.y - a.y) * t,
+        a.z + (b.z - a.z) * t,
+        a.w + (b.w - a.w) * t,
+    );
+    let length = blended.length();
+    if length > 0.0 && length.is_finite() {
+        blended / length
+    } else {
+        a
+    }
+}
+
+fn check_fits(skeleton: &Skeleton, pose: &Pose) -> Result<(), AnimError> {
+    if pose.locals.len() == skeleton.len() {
+        Ok(())
+    } else {
+        Err(AnimError(format!(
+            "a pose of {} bones does not fit skeleton \"{}\", which has {}",
+            pose.locals.len(),
+            skeleton.name(),
+            skeleton.len()
+        )))
+    }
+}
+
+/// Each bone's placement in the skeleton's own space (its parent's placement times its own),
+/// into `out`, in the bones' order. The skeleton's root frame is not applied.
+pub fn model_matrices(
+    skeleton: &Skeleton,
+    pose: &Pose,
+    out: &mut Vec<Mat4>,
+) -> Result<(), AnimError> {
+    check_fits(skeleton, pose)?;
+    out.clear();
+    for (joint, local) in skeleton.joints().iter().zip(&pose.locals) {
+        let local = local.to_mat4();
+        // `Skeleton::new` put every parent before its children, so the parent is already here.
+        let world = match joint.parent.and_then(|parent| out.get(usize::from(parent))) {
+            Some(parent) => *parent * local,
+            None => local,
+        };
+        out.push(world);
+    }
+    Ok(())
+}
+
+/// The matrix each bone moves its vertices by, into `out`, in the bones' order: the root frame,
+/// times the bone's placement in the skeleton's space, times its inverse bind matrix. At the
+/// pose the mesh was bound in, every one is the root frame.
+pub fn skin_matrices(
+    skeleton: &Skeleton,
+    pose: &Pose,
+    out: &mut Vec<Mat4>,
+) -> Result<(), AnimError> {
+    model_matrices(skeleton, pose, out)?;
+    let root = skeleton.root();
+    for (matrix, inverse_bind) in out.iter_mut().zip(skeleton.inverse_bind()) {
+        *matrix = root * *matrix * *inverse_bind;
+    }
+    Ok(())
+}
