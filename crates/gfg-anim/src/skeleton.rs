@@ -2,11 +2,15 @@
 //! that takes a mesh vertex from the model's space into the bone's own. `Skeleton::new` checks
 //! the bones once, so everything after (sampling in `clip.rs`, the matrices in `pose.rs`) can
 //! walk them by index without checking again: a parent always comes before its children, names
-//! are unique, there are at most `MAX_JOINTS` and exactly one inverse bind matrix per bone.
+//! are unique, there are at most `MAX_JOINTS` and exactly one inverse bind matrix per bone, the
+//! root frame and every inverse bind are finite, affine matrices, the matrices a skin matrix is
+//! made of at rest stay far inside what an `f32` holds (`skin_out_of_reach`), and
+//! every rest is finite, turned by a unit rotation and scaled the same along every axis, never
+//! negatively, however the skeleton was made (in code or read from a file).
 
 use std::collections::BTreeMap;
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3, Vec4};
 
 use crate::error::AnimError;
 use crate::pose::Pose;
@@ -14,6 +18,76 @@ use crate::pose::Pose;
 /// The most bones one skeleton may have. A bone's parent is a `u16`, and a skinned vertex names
 /// its bones by index, so the count is bounded where the renderer's buffers are sized.
 pub const MAX_JOINTS: usize = 256;
+
+/// How far a bone's scale may differ between its axes and still count as one scale.
+pub(crate) const UNIFORM_SCALE_TOLERANCE: f32 = 1e-4;
+
+/// What is wrong with a bone's scale, as the words "negative scale (…)" or "uneven scale (…)",
+/// or nothing when it is the same along every axis (within `UNIFORM_SCALE_TOLERANCE`) and not
+/// negative. A bone keeps to this at rest (`gltf_skin.rs`) and in every scale key (`clip.rs`),
+/// so placements compose without shear and no bone mirrors.
+pub(crate) fn scale_problem(scale: Vec3) -> Option<String> {
+    if scale.min_element() < 0.0 {
+        Some(format!("negative scale {scale}: a bone may not mirror"))
+    } else if scale.max_element() - scale.min_element() > UNIFORM_SCALE_TOLERANCE {
+        Some(format!(
+            "uneven scale {scale}: a bone scales the same along every axis"
+        ))
+    } else {
+        None
+    }
+}
+
+/// The largest size (Frobenius norm) any matrix on the way to a skin matrix may reach: a bone's
+/// placement in the skeleton's space, that times the root frame, and that times the bone's
+/// inverse bind. Far past any figure's, and far enough below the largest `f32` (about 3.4e38)
+/// that the placement in the world and the camera's view and projection matrices the renderer
+/// applies after still give finite numbers.
+const SKIN_LIMIT: f64 = 1e30;
+
+/// How far a root frame's or an inverse bind's last row may be from (0, 0, 0, 1) and still count
+/// as an affine matrix (a placement, with no projection in it).
+const AFFINE_TOLERANCE: f32 = 1e-6;
+
+/// Whether `matrix` is affine: its last row (0, 0, 0, 1) within `AFFINE_TOLERANCE`. glam keeps
+/// columns, so that row is each column's fourth component.
+fn is_affine(matrix: Mat4) -> bool {
+    let row = Vec4::new(
+        matrix.x_axis.w,
+        matrix.y_axis.w,
+        matrix.z_axis.w,
+        matrix.w_axis.w,
+    );
+    row.abs_diff_eq(Vec4::W, AFFINE_TOLERANCE)
+}
+
+/// How far one bone's placement reaches, relative to its parent: the longest its translation
+/// gets and the largest its (uniform, non-negative) scale gets, over its rest and any keys.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Extent {
+    pub translation: f32,
+    pub scale: f32,
+}
+
+impl Extent {
+    /// The extent of one placement.
+    pub(crate) fn of(placement: &Transform) -> Extent {
+        Extent {
+            translation: placement.translation.length(),
+            scale: placement.scale.abs().max_element(),
+        }
+    }
+}
+
+/// The size (Frobenius norm) of a matrix, in `f64` so that it cannot overflow.
+fn norm(matrix: Mat4) -> f64 {
+    matrix
+        .to_cols_array()
+        .iter()
+        .map(|&entry| f64::from(entry) * f64::from(entry))
+        .sum::<f64>()
+        .sqrt()
+}
 
 /// A placement: scale first, then rotation, then translation, relative to the parent bone.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -66,8 +140,13 @@ pub struct Skeleton {
 impl Skeleton {
     /// A skeleton from its bones, parents listed before their children, and one inverse bind
     /// matrix per bone in the same order. Refuses, naming the bone, a child listed before its
-    /// parent, a parent index past the end, a repeated name, more than `MAX_JOINTS` bones and an
-    /// inverse bind count that differs from the bone count.
+    /// parent, a parent index past the end, a repeated name, more than `MAX_JOINTS` bones, an
+    /// inverse bind count that differs from the bone count, a root frame or an inverse bind
+    /// matrix that is not finite numbers or not affine (its last row (0, 0, 0, 1)), a matrix on
+    /// the way to a skin matrix at rest that could grow past what an `f32` holds
+    /// (`skin_out_of_reach`), and a rest placement that is not
+    /// finite, whose rotation has no usable length, or whose scale is negative or uneven
+    /// (`scale_problem`). Each rest rotation is kept at unit length.
     pub fn new(
         name: impl Into<String>,
         joints: Vec<Joint>,
@@ -87,6 +166,39 @@ impl Skeleton {
                  bone, in the bones' order",
                 joints.len(),
                 inverse_bind.len()
+            )));
+        }
+        if !root.is_finite() {
+            return Err(AnimError(format!(
+                "skeleton \"{name}\" has a root frame that is not finite numbers: {root}"
+            )));
+        }
+        if let Some((joint, _)) = joints
+            .iter()
+            .zip(&inverse_bind)
+            .find(|(_, bind)| !bind.is_finite())
+        {
+            return Err(AnimError(format!(
+                "skeleton \"{name}\", bone \"{}\": its inverse bind matrix is not finite \
+                 numbers",
+                joint.name
+            )));
+        }
+        if !is_affine(root) {
+            return Err(AnimError(format!(
+                "skeleton \"{name}\" has a root frame that is not a placement: its last row is \
+                 not (0, 0, 0, 1)"
+            )));
+        }
+        if let Some((joint, _)) = joints
+            .iter()
+            .zip(&inverse_bind)
+            .find(|(_, bind)| !is_affine(**bind))
+        {
+            return Err(AnimError(format!(
+                "skeleton \"{name}\", bone \"{}\": its inverse bind matrix is not a placement: \
+                 its last row is not (0, 0, 0, 1)",
+                joint.name
             )));
         }
         let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
@@ -126,12 +238,72 @@ impl Skeleton {
                 Some(_) => {}
             }
         }
-        Ok(Skeleton {
+        let joints = joints
+            .into_iter()
+            .map(|joint| checked_rest(&name, joint))
+            .collect::<Result<Vec<Joint>, AnimError>>()?;
+        let skeleton = Skeleton {
             name,
             joints,
             inverse_bind,
             root,
-        })
+        };
+        let rest: Vec<Extent> = skeleton
+            .joints
+            .iter()
+            .map(|j| Extent::of(&j.rest))
+            .collect();
+        if let Some((bone, why)) = skeleton.skin_out_of_reach(&rest) {
+            return Err(AnimError(format!(
+                "skeleton \"{}\", bone \"{bone}\": at rest {why}, past what the renderer's \
+                 numbers hold, so a number in its root, its rests or its inverse binds is out of \
+                 all proportion",
+                skeleton.name
+            )));
+        }
+        Ok(skeleton)
+    }
+
+    /// The first bone, by name, with what would grow too large, when each bone's placement
+    /// relative to its parent stays within `extents[bone]`; nothing when no matrix on the way to
+    /// any skin matrix passes `SKIN_LIMIT`.
+    ///
+    /// Every bone's scale is uniform and non-negative, so a bone's placement in the skeleton's
+    /// space is `S` times a rotation plus an offset no longer than `T`, where down the bones
+    /// (parents first, the root bone's parent at `S = 1`, `T = 0`) `S = S_parent * scale` and
+    /// `T = T_parent + S_parent * translation`. Its size is then at most `√3·S + T + 1`. That
+    /// bound, that times the root frame's size, and that times the inverse bind's size are each
+    /// checked as they are multiplied in, in `f64`, so every product the skin matrix is made of
+    /// stays inside the limit whatever the sizes of the root and the binds (which `new` holds
+    /// affine). So a pose whose placements keep within `extents` gives finite skin matrices.
+    pub(crate) fn skin_out_of_reach(&self, extents: &[Extent]) -> Option<(&str, String)> {
+        let root = norm(self.root);
+        // Each bone's (S, T), in the bones' order.
+        let mut reach: Vec<(f64, f64)> = Vec::with_capacity(self.joints.len());
+        let joints = self.joints.iter().zip(&self.inverse_bind).zip(extents);
+        for ((joint, bind), extent) in joints {
+            let (parent_scale, parent_offset) = joint
+                .parent
+                .and_then(|parent| reach.get(usize::from(parent)).copied())
+                .unwrap_or((1.0, 0.0));
+            let scale = parent_scale * f64::from(extent.scale);
+            let offset = parent_offset + parent_scale * f64::from(extent.translation);
+            reach.push((scale, offset));
+            let placed = 3f64.sqrt() * scale + offset + 1.0;
+            let rooted = root * placed;
+            let skinned = rooted * norm(*bind);
+            let checks = [
+                (placed, "its placement in the skeleton's space could reach"),
+                (rooted, "its placement in the root frame could reach"),
+                (skinned, "its skin matrix could reach"),
+            ];
+            for (size, what) in checks {
+                if !(size.is_finite() && size < SKIN_LIMIT) {
+                    return Some((joint.name.as_str(), format!("{what} {size:e}")));
+                }
+            }
+        }
+        None
     }
 
     /// The skeleton's name, as its file gives it.
@@ -175,4 +347,28 @@ impl Skeleton {
             locals: self.joints.iter().map(|joint| joint.rest).collect(),
         }
     }
+}
+
+/// `joint` with its rest rotation at unit length, or why its rest cannot be a bone's.
+fn checked_rest(skeleton: &str, mut joint: Joint) -> Result<Joint, AnimError> {
+    let at = format!("skeleton \"{skeleton}\", bone \"{}\"", joint.name);
+    let rest = &mut joint.rest;
+    if !rest.translation.is_finite() || !rest.scale.is_finite() || !rest.rotation.is_finite() {
+        return Err(AnimError(format!(
+            "{at} rests at {:?}, which is not finite numbers",
+            rest
+        )));
+    }
+    let length = rest.rotation.length();
+    if !(length > 0.0 && length.is_finite()) {
+        return Err(AnimError(format!(
+            "{at} rests turned by {}, which has no usable length and so is no rotation",
+            rest.rotation
+        )));
+    }
+    rest.rotation /= length;
+    if let Some(why) = scale_problem(rest.scale) {
+        return Err(AnimError(format!("{at} rests at the {why}")));
+    }
+    Ok(joint)
 }

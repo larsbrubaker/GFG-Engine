@@ -2,15 +2,21 @@
 // poses, poses blended and turned into skin matrices. The helpers here build the small skeletons
 // and clips the tests share.
 
+#[path = "anim/gltf_refusal_tests.rs"]
+mod gltf_refusal_tests;
+#[path = "anim/gltf_tests.rs"]
+mod gltf_tests;
 #[path = "anim/pose_tests.rs"]
 mod pose_tests;
 #[path = "anim/sample_tests.rs"]
 mod sample_tests;
 #[path = "anim/skeleton_tests.rs"]
 mod skeleton_tests;
+#[path = "anim/test_glb.rs"]
+mod test_glb;
 
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{Channel, Interpolation, Joint, Skeleton, Transform};
+use xrpg_anim::{Channel, Interpolation, Joint, Skeleton, Transform, GLTF_TO_GAME};
 
 /// A bone at `translation` from its parent, unturned.
 pub fn joint(name: &str, parent: Option<u16>, translation: Vec3) -> Joint {
@@ -65,4 +71,31 @@ pub fn near(a: Vec3, b: Vec3) -> bool {
 /// Whether two quaternions are the same turn (a quaternion and its negation are).
 pub fn same_turn(a: Quat, b: Quat) -> bool {
     a.dot(b).abs() > 1.0 - 1e-6
+}
+
+/// A chain of `bones` bones, each `length` up glTF's Y from its parent and turned 0.05 rad about
+/// its Z, under an armature scaled by `armature_scale`, with the root frame and inverse binds
+/// made the way the glb reader makes them: the root the turn into the game's axes times the
+/// armature, each bind the inverse of the bone's rest placement in the scene times the turn back.
+pub fn chain(bones: usize, length: f32, armature_scale: f32) -> Skeleton {
+    let armature = Mat4::from_scale(Vec3::splat(armature_scale));
+    let rest = Transform {
+        translation: Vec3::new(0.0, length, 0.0),
+        rotation: Quat::from_rotation_z(0.05),
+        scale: Vec3::ONE,
+    };
+    let mut joints = Vec::with_capacity(bones);
+    let mut inverse_bind = Vec::with_capacity(bones);
+    let mut placed = armature;
+    for bone in 0..bones {
+        joints.push(Joint {
+            name: format!("bone {bone}"),
+            parent: bone.checked_sub(1).map(|parent| parent as u16),
+            rest,
+        });
+        placed *= rest.to_mat4();
+        inverse_bind.push(placed.inverse() * GLTF_TO_GAME.inverse());
+    }
+    Skeleton::new("chain", joints, inverse_bind, GLTF_TO_GAME * armature)
+        .expect("the chain is a valid skeleton")
 }

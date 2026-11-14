@@ -1,14 +1,15 @@
 //! xrpg-anim: the animation runtime. A skeleton is a list of named bones, each placed relative
 //! to its parent; a clip moves some of those bones over time; sampling a clip at a time gives a
 //! pose (every bone's local placement); poses blend into one another; and a pose turns into the
-//! skin matrices a skinned mesh is drawn with (Docs/Technical/ANIMATION.md, "Where the code
-//! lives").
+//! skin matrices a skinned mesh is drawn with. A skeleton and its clips are read from a `.glb`
+//! (Docs/Technical/ANIMATION.md, "Where the code lives").
 //!
 //! This is presentation, not simulation: the math is `f32` (glam's types, the ones the renderer
 //! hands the graphics card), and no rule of the game ever reads a pose. The simulation owns time
 //! and says which clip plays; this crate only answers what the figure looks like at that time.
 //! So xrpg-core never depends on this crate, and this crate depends on nothing of the game. It
-//! has no GPU and no UI, and builds for the browser.
+//! has no GPU and no UI, and builds for the browser; its one reader of files is the pure-Rust
+//! glTF crate the renderer loads models with.
 //!
 //! - `error`: `AnimError`, a refusal in words that name the bone and the clip.
 //! - `skeleton`: `Transform` (translation, rotation, scale), `Joint` and `Skeleton`, which
@@ -19,6 +20,14 @@
 //! - `clip`: `Clip`, its `Track`s (which name bones, so a clip is not tied to one skeleton's
 //!   bone order) and their keyed `Channel`s; `Clip::bind` resolves the names against one
 //!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail.
+//! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
+//!   skeleton's) read from a `.glb`, the clips of a file with no skin, and the turn from glTF's
+//!   axes to the game's (`GLTF_TO_GAME`). Its header says how glTF's Y-up frame becomes the
+//!   game's Z-up one through the skeleton's root frame and the inverse binds, and that no file
+//!   that parses panics the reader. The game's loader and the art bake read rigs through this
+//!   one reader. `gltf_parse` turns bytes into a checked document (`parse_glb`, the parse for
+//!   any reader of a glb), `gltf_skin` lays out the skin's joints and `gltf_clips` reads
+//!   the animations.
 //!
 //! Rules that span the files: a bone is found by name only when a clip is bound; after that
 //! everything is by index, in the skeleton's order, where a parent always comes before its
@@ -28,10 +37,16 @@
 
 mod clip;
 mod error;
+mod gltf_clips;
+mod gltf_parse;
+mod gltf_read;
+mod gltf_skin;
 mod pose;
 mod skeleton;
 
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
 pub use error::AnimError;
+pub use gltf_parse::{glb_buffers, parse_glb};
+pub use gltf_read::{gltf_to_game, read_clips, read_rig, read_rig_from, Rig, GLTF_TO_GAME};
 pub use pose::{model_matrices, skin_matrices, Pose};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};

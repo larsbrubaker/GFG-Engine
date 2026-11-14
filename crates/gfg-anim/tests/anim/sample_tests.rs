@@ -3,9 +3,9 @@
 // ends (infinite and not-a-number times too), and bones the clip leaves alone.
 
 use glam::{Quat, Vec3};
-use xrpg_anim::{BoundClip, Clip, Interpolation, Pose, Track};
+use xrpg_anim::{skin_matrices, BoundClip, Clip, Interpolation, Pose, Track};
 
-use super::{arm, channel, near, same_turn, yaw};
+use super::{arm, chain, channel, near, same_turn, yaw};
 
 fn track(joint: &str) -> Track {
     Track {
@@ -322,5 +322,107 @@ fn a_rotation_key_of_any_length_is_bound_as_a_pure_turn() {
         let rotation = pose.locals[bone].rotation;
         assert!((rotation.length() - 1.0).abs() < 1e-6, "{rotation:?}");
         assert!(same_turn(rotation, yaw(90.0)), "{rotation:?}");
+    }
+}
+
+#[test]
+fn a_key_later_than_the_clips_end_is_refused_by_name() {
+    let mut late = track("elbow");
+    late.translation = Some(channel(
+        &[(0.0, Vec3::ZERO), (1.5, Vec3::X)],
+        Interpolation::Linear,
+    ));
+    let message = refusal(vec![late], 1.0);
+    assert!(
+        message.contains("clip \"wave\", bone \"elbow\", translation: a key at 1.5 seconds")
+            && message.contains("after the clip's end at 1"),
+        "{message}"
+    );
+    // A key at the very end is in the clip.
+    let mut last = track("elbow");
+    last.translation = Some(channel(
+        &[(0.0, Vec3::ZERO), (1.0, Vec3::X)],
+        Interpolation::Linear,
+    ));
+    bound(1.0, vec![last]);
+}
+
+#[test]
+fn a_rotation_key_too_long_to_measure_is_refused_in_those_words() {
+    // Every component is finite, but the length overflows: no turn can be read from it.
+    let mut huge = track("hand");
+    huge.rotation = Some(channel(
+        &[(0.0, Quat::from_xyzw(0.0, 0.0, f32::MAX, f32::MAX))],
+        Interpolation::Step,
+    ));
+    let message = refusal(vec![huge], 1.0);
+    assert!(
+        message.contains("bone \"hand\", rotation: key 0 holds")
+            && message.contains("too large to measure")
+            && !message.contains("no length"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_scale_key_that_mirrors_or_stretches_unevenly_is_refused_by_name() {
+    let scaled = |scale: Vec3| {
+        let mut track = track("elbow");
+        track.scale = Some(channel(
+            &[(0.0, Vec3::ONE), (0.5, scale)],
+            Interpolation::Linear,
+        ));
+        vec![track]
+    };
+    let message = refusal(scaled(Vec3::splat(-1.0)), 1.0);
+    assert!(
+        message.contains("clip \"wave\", bone \"elbow\", scale: key 1 holds the negative scale"),
+        "{message}"
+    );
+    let message = refusal(scaled(Vec3::new(1.0, 2.0, 1.0)), 1.0);
+    assert!(
+        message.contains("clip \"wave\", bone \"elbow\", scale: key 1 holds the uneven scale"),
+        "{message}"
+    );
+    // One scale along every axis, within the tolerance, binds.
+    bound(1.0, scaled(Vec3::new(2.0, 2.00005, 2.0)));
+}
+
+#[test]
+fn a_clip_whose_keys_could_overflow_the_skin_matrices_is_refused_by_name() {
+    // Every bone of a 20-bone chain keyed to scale by `scale`: a hundredfold at each bone
+    // reaches 1e40 down the chain, past what the renderer's numbers hold, though each key is
+    // ordinary; half again at each bone stays a few thousand.
+    let skeleton = chain(20, 1.0, 1.0);
+    let clip = |scale: f32| Clip {
+        name: "swell".to_string(),
+        duration: 1.0,
+        tracks: (0..20)
+            .map(|bone| {
+                let mut track = track(&format!("bone {bone}"));
+                track.scale = Some(channel(
+                    &[(0.0, Vec3::ONE), (1.0, Vec3::splat(scale))],
+                    Interpolation::Linear,
+                ));
+                track
+            })
+            .collect(),
+    };
+    let message = match clip(100.0).bind(&skeleton) {
+        Ok(_) => panic!("the clip should have been refused"),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        message.contains("clip \"swell\", bone \"bone ")
+            && message.contains("in this clip its placement in the skeleton's space could reach"),
+        "{message}"
+    );
+    let bound = clip(1.5).bind(&skeleton).expect("an ordinary swell binds");
+    let mut pose = Pose::default();
+    let mut skin = Vec::new();
+    for time in [0.0, 0.5, 1.0] {
+        bound.sample(time, false, &mut pose);
+        skin_matrices(&skeleton, &pose, &mut skin).expect("the pose fits");
+        assert!(skin.iter().all(|m| m.is_finite()), "at {time} s");
     }
 }

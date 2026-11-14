@@ -8,7 +8,7 @@ use glam::{Quat, Vec3};
 
 use crate::error::AnimError;
 use crate::pose::{lerp_vec3, nlerp_quat, Pose};
-use crate::skeleton::{Skeleton, Transform};
+use crate::skeleton::{scale_problem, Extent, Skeleton, Transform};
 
 /// How a channel moves between two keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -21,7 +21,9 @@ pub enum Interpolation {
 
 /// Keyed values of one part of a bone's placement: `values[i]` at `times[i]` seconds. Checked
 /// when its clip is bound: as many values as times, at least one key, times finite and never
-/// going back, values finite, and a rotation never of zero length (it is bound at unit length).
+/// going back, none later than the clip's duration, values finite, a rotation of a length that
+/// is neither zero nor too large to measure (it is bound at unit length), and a scale neither
+/// negative nor uneven between axes.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Channel<T> {
     pub times: Vec<f32>,
@@ -49,8 +51,11 @@ pub struct Clip {
 impl Clip {
     /// This clip resolved against `skeleton`. Refuses, naming the clip and the bone, a track for
     /// a bone the skeleton lacks, two tracks for one bone, a channel whose keys are not as
-    /// `Channel` says (a key value that is not a finite number, a rotation key with no length)
-    /// and a duration that is negative or not a number. Rotation keys are bound at unit length.
+    /// `Channel` says (a key value that is not a finite number, a rotation key with no usable
+    /// length, a scale key that is negative or uneven between axes, a key later than the clip's
+    /// end), a duration that is negative or not a number, and keys large enough that a skin
+    /// matrix could pass what an `f32` holds (`Skeleton::skin_out_of_reach`). Rotation keys are
+    /// bound at unit length.
     pub fn bind(&self, skeleton: &Skeleton) -> Result<BoundClip, AnimError> {
         let clip = &self.name;
         if !self.duration.is_finite() || self.duration < 0.0 {
@@ -80,17 +85,45 @@ impl Clip {
             };
             tracks.push(BoundTrack {
                 joint,
-                translation: bind_channel(track.translation.as_ref(), finite_vec3)
+                translation: bind_channel(track.translation.as_ref(), self.duration, finite_vec3)
                     .map_err(in_part("translation"))?,
-                rotation: bind_channel(track.rotation.as_ref(), unit_quat)
+                rotation: bind_channel(track.rotation.as_ref(), self.duration, unit_quat)
                     .map_err(in_part("rotation"))?,
-                scale: bind_channel(track.scale.as_ref(), finite_vec3).map_err(in_part("scale"))?,
+                scale: bind_channel(track.scale.as_ref(), self.duration, even_scale)
+                    .map_err(in_part("scale"))?,
             });
+        }
+        let rest = skeleton.rest_pose().locals;
+        // The farthest each bone's placement reaches anywhere in the clip: sampling blends
+        // between keys and never leaves their range, and blending uniform scales keeps them
+        // uniform, so the rest and the keys bound it.
+        let mut extents: Vec<Extent> = rest.iter().map(Extent::of).collect();
+        for track in &tracks {
+            let Some(extent) = extents.get_mut(track.joint) else {
+                continue;
+            };
+            let translations = track
+                .translation
+                .as_ref()
+                .map_or(&[][..], |c| &c.values[..]);
+            let scales = track.scale.as_ref().map_or(&[][..], |c| &c.values[..]);
+            for value in translations {
+                extent.translation = extent.translation.max(value.length());
+            }
+            for value in scales {
+                extent.scale = extent.scale.max(value.abs().max_element());
+            }
+        }
+        if let Some((bone, why)) = skeleton.skin_out_of_reach(&extents) {
+            return Err(AnimError(format!(
+                "clip \"{clip}\", bone \"{bone}\": in this clip {why}, past what the renderer's \
+                 numbers hold: a key is out of all proportion"
+            )));
         }
         Ok(BoundClip {
             name: self.name.clone(),
             duration: self.duration,
-            rest: skeleton.rest_pose().locals,
+            rest,
             tracks,
         })
     }
@@ -101,12 +134,13 @@ impl Clip {
 /// there is no channel.
 fn bind_channel<T: Copy>(
     channel: Option<&Channel<T>>,
+    duration: f32,
     value: fn(T) -> Result<T, String>,
 ) -> Result<Option<Channel<T>>, String> {
     let Some(channel) = channel else {
         return Ok(None);
     };
-    check_keys(&channel.times, channel.values.len())?;
+    check_keys(&channel.times, channel.values.len(), duration)?;
     let values = channel
         .values
         .iter()
@@ -129,15 +163,34 @@ fn finite_vec3(value: Vec3) -> Result<Vec3, String> {
     }
 }
 
+/// A scale key as it is, when it is finite, not negative and the same along every axis (within
+/// `UNIFORM_SCALE_TOLERANCE`), the rule a bone's rest scale keeps too: placements then compose
+/// without shear.
+fn even_scale(value: Vec3) -> Result<Vec3, String> {
+    let value = finite_vec3(value)?;
+    match scale_problem(value) {
+        None => Ok(value),
+        Some(why) => Err(format!("holds the {why}")),
+    }
+}
+
 /// A rotation key at unit length, so a held key (a step channel, a single key, the ends of a
 /// one-shot) reaches the bone's matrix as a pure turn, never a turn mixed with a stretch.
-/// Refuses one that is not finite, or that has no length and so is no turn at all.
+/// Refuses one that is not finite, one that has no length and so is no turn at all, and one
+/// whose components are finite but whose length is too large for an `f32` to hold.
 fn unit_quat(value: Quat) -> Result<Quat, String> {
     if !value.is_finite() {
         return Err(format!("holds {value}, which is not a finite number"));
     }
     let length = value.length();
-    if length > 0.0 && length.is_finite() {
+    if length.is_infinite() {
+        // Every component is finite but the sum of their squares is not: no direction can be
+        // read from it in this precision.
+        Err(format!(
+            "holds {value}, whose length is too large to measure, so no rotation can be read \
+             from it"
+        ))
+    } else if length > 0.0 {
         Ok(value / length)
     } else {
         Err(format!(
@@ -146,8 +199,9 @@ fn unit_quat(value: Quat) -> Result<Quat, String> {
     }
 }
 
-/// Why a channel's keys cannot be sampled, or nothing when they can.
-fn check_keys(times: &[f32], values: usize) -> Result<(), String> {
+/// Why a channel's keys cannot be sampled within a clip `duration` seconds long, or nothing
+/// when they can.
+fn check_keys(times: &[f32], values: usize, duration: f32) -> Result<(), String> {
     if times.len() != values {
         return Err(format!("{} key times but {values} values", times.len()));
     }
@@ -161,6 +215,13 @@ fn check_keys(times: &[f32], values: usize) -> Result<(), String> {
         return Err(format!(
             "a key at {} seconds follows one at {}: key times never go back",
             pair[1], pair[0]
+        ));
+    }
+    // Times never go back, so the last key is the latest.
+    if let Some(last) = times.last().filter(|&&last| last > duration) {
+        return Err(format!(
+            "a key at {last} seconds, after the clip's end at {duration}: a clip lasts at least \
+             until its latest key"
         ));
     }
     Ok(())
