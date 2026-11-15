@@ -11,8 +11,12 @@
 //! own. A clip's channel is held or blended linearly between its keys, and a blend of two poses
 //! blends their placements the same way (`Pose::blend` holds its `t` to 0..=1), so no
 //! translation is longer and no scale larger than the longest and the largest of the bone's rest
-//! and keys: those bound every pose of the clips. A root bone's joint is measured from the first root's rest position, keys included,
-//! so a clip that lifts the figure a metre lifts the bound by that metre.
+//! and keys: those bound every pose of the clips. A straight blend of two translations no longer
+//! than a length is no longer than it, and of two scales no larger than a bound no larger, so a
+//! blend of two such blends keeps within the bounds too, and so on: a figure's idle blended with
+//! two of its gaits blended together is bounded as a single clip's pose is. A root bone's joint
+//! is measured from the first root's rest position, keys included, so a clip that lifts the
+//! figure a metre lifts the bound by that metre.
 //!
 //! A vertex a bone carries lies, in the bone's own space, where its inverse bind puts it, and the
 //! bone's placement takes it there to its joint plus its scale times that distance, at most: so
