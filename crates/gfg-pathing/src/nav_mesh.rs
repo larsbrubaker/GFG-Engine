@@ -11,7 +11,8 @@
 //! edges). The merged polygons are then put in a canonical form: each starts at its lowest
 //! corner and the list is sorted. The same outlines, listed in any order, give the same mesh
 //! byte for byte. A mesh kept in tiles (`nav_tiles`) joins its tiles' convex polygons through the
-//! same canonical form (`NavMesh::from_convex_polygons`).
+//! same canonical form (`NavMesh::from_convex_polygons`), and when some tiles change, patches the
+//! mesh it has to the one that form gives (`patch`), so a rebuild pays only round the change.
 //!
 //! Disconnected parts of the region (islands, or rooms with no way between them) are numbered
 //! as regions, so a search can tell at once that no route joins two points. Parts are joined
@@ -29,6 +30,8 @@ use crate::nav_region::{walkable_region, walkable_region_of_solids, Solid};
 use crate::nav_repair::repair_crossings;
 use crate::nav_triangulate::{triangulate_region, Triangles, TriangulateError};
 use crate::point::{Point, Polygon};
+
+mod patch;
 
 /// One convex polygon of a [`NavMesh`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,12 +124,7 @@ impl NavMesh {
         let index = |p: &Point| vertices.binary_search(p).unwrap_or_default();
         let mut polygons: Vec<Vec<usize>> = polygons
             .iter()
-            .map(|polygon| {
-                let mut corners: Vec<usize> = polygon.iter().map(index).collect();
-                let lowest = (0..corners.len()).min_by_key(|&i| corners[i]).unwrap_or(0);
-                corners.rotate_left(lowest);
-                corners
-            })
+            .map(|polygon| lowest_first(polygon.iter().map(index).collect()))
             .collect();
         polygons.sort();
 
@@ -154,26 +152,7 @@ impl NavMesh {
             })
             .collect();
 
-        let mut region_count = 0;
-        for start in 0..nav_polygons.len() {
-            if nav_polygons[start].region != usize::MAX {
-                continue;
-            }
-            nav_polygons[start].region = region_count;
-            let mut queue = VecDeque::from([start]);
-            while let Some(index) = queue.pop_front() {
-                for i in 0..nav_polygons[index].neighbours.len() {
-                    if let Some(next) = nav_polygons[index].neighbours[i] {
-                        if nav_polygons[next].region == usize::MAX {
-                            nav_polygons[next].region = region_count;
-                            queue.push_back(next);
-                        }
-                    }
-                }
-            }
-            region_count += 1;
-        }
-
+        let region_count = number_regions(&mut nav_polygons);
         NavMesh {
             vertices,
             polygons: nav_polygons,
@@ -285,6 +264,42 @@ impl NavMesh {
         }
         best.map(|(_, point)| point)
     }
+}
+
+/// A polygon's corners turned to start at its lowest (the first of equals): the canonical form.
+pub(crate) fn lowest_first(mut corners: Vec<usize>) -> Vec<usize> {
+    let lowest = (0..corners.len()).min_by_key(|&i| corners[i]).unwrap_or(0);
+    corners.rotate_left(lowest);
+    corners
+}
+
+/// Numbers each polygon's region, in the polygons' order (each region by the first polygon of
+/// it), across shared edges; answers how many there are.
+pub(crate) fn number_regions(polygons: &mut [NavPolygon]) -> usize {
+    for polygon in polygons.iter_mut() {
+        polygon.region = usize::MAX;
+    }
+    let mut region_count = 0;
+    let mut queue = VecDeque::new();
+    for start in 0..polygons.len() {
+        if polygons[start].region != usize::MAX {
+            continue;
+        }
+        polygons[start].region = region_count;
+        queue.push_back(start);
+        while let Some(index) = queue.pop_front() {
+            for i in 0..polygons[index].neighbours.len() {
+                if let Some(next) = polygons[index].neighbours[i] {
+                    if polygons[next].region == usize::MAX {
+                        polygons[next].region = region_count;
+                        queue.push_back(next);
+                    }
+                }
+            }
+        }
+        region_count += 1;
+    }
+    region_count
 }
 
 /// The triangles merged into convex polygons: each shared edge, in the order of its end points,

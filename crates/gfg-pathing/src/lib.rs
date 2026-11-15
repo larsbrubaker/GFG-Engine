@@ -69,7 +69,7 @@ pub mod winding;
 pub use nav_mesh::{NavMesh, NavPolygon};
 pub use nav_region::Solid;
 pub use nav_search::{MeshRoute, MeshSearch, SearchError};
-pub use nav_tiles::TiledNavMesh;
+pub use nav_tiles::{Rebuilt, TiledNavMesh};
 pub use nav_triangulate::TriangulateError;
 pub use path_finder::PathFinder;
 pub use pathing_data::PathingData;

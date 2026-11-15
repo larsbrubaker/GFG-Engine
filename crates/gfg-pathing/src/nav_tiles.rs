@@ -7,7 +7,13 @@
 //! inputs again (cheap: boxes only) and cuts again exactly the tiles whose inputs differ from the
 //! ones they were cut from, so a rebuild after any change equals a full build by construction,
 //! whatever the change was: a prop placed, moved, turned or removed, or the ground's water and
-//! steps edited.
+//! steps edited. Told where the change lies (`TiledNavMesh::rebuild_area`: the boxes of the
+//! obstacles added or removed, a doorway's areas when its door opens or shuts), only the tiles
+//! those boxes reach gather and compare their inputs; the rest are kept by index (a debug build
+//! checks their inputs did not change, so a caller who leaves out a box is caught). Each tile keeps
+//! the cut before its last with what it was cut from, so a change undone (a door shut again)
+//! takes that back instead of cutting: one cut a tile, so the cache is bounded and its contents
+//! follow from the order of the rebuilds alone.
 //!
 //! The tiled region is the untiled one (`nav_region::walkable_region_of_solids` over every
 //! obstacle at once) to within a unit, not exactly: a tile's outline is clipper2-rust's union of
@@ -21,13 +27,18 @@
 //! (so both sides round the same edge's crossing the same way), then clipped to the square,
 //! triangulated and merged into convex polygons there.
 //!
-//! The tiles are then joined into one mesh. Where one side of a tile line has a corner the other
+//! The tiles are then joined into one mesh (`join`). Where one side of a tile line has a corner the other
 //! has not (a collinear point clipper2-rust dropped on one side, an obstacle's corner touching the
 //! line, or a crossing a unit apart because an obstacle the other side leaves out split the edge
 //! where clipper2-rust rounds), the other side's edge along the line is split at it, so polygons on
 //! the two sides share whole edges and the search crosses tile lines as it crosses any shared
 //! edge. A crossing a unit apart leaves a sliver of the line a unit long that neither side shares,
 //! so a route on the tiles is the untiled mesh's to within about a millimetre.
+//!
+//! A rebuild joins again only the tiles whose polygons changed and the four beside each, keeping
+//! every tile's joined polygons, and patches the mesh where they lie (`NavMesh::patched`), which
+//! gives the mesh numbering every joined polygon afresh gives, id for id and link for link, so a
+//! running game's mesh and a loaded one's never differ.
 //!
 //! Tile lines lie at whole multiples of the tile size from the origin, so a tile's square does not
 //! move when the level is edited elsewhere.
@@ -42,12 +53,48 @@ use crate::nav_repair::repair_crossings;
 use crate::nav_triangulate::TriangulateError;
 use crate::point::{Point, Polygon, Rect};
 
-/// One tile: its square and what it was last cut from.
+mod join;
+
+/// What a tile was cut from and the polygons the cut gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Tile {
-    square: Rect,
+struct Cut {
     inputs: Vec<Solid>,
     polygons: Vec<Polygon>,
+}
+
+/// One tile: its square, what it was last cut from, its polygons joined to its neighbours'
+/// (`join`), and the cut before that, kept so a change undone (a door shut again) costs no cut.
+#[derive(Clone, Debug)]
+struct Tile {
+    square: Rect,
+    cut: Cut,
+    joined: Vec<Polygon>,
+    earlier: Option<Box<Cut>>,
+}
+
+/// Two tiles are the same when they hold the same square, cut and joined polygons: the earlier
+/// cut kept is a saving, not part of the mesh.
+impl PartialEq for Tile {
+    fn eq(&self, other: &Tile) -> bool {
+        self.square == other.square && self.cut == other.cut && self.joined == other.joined
+    }
+}
+
+impl Eq for Tile {}
+
+/// What a rebuild did: the squares of the tiles whose polygons changed, in order, and how many of
+/// those were cut afresh (the rest were their earlier cut, taken back).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Rebuilt {
+    pub squares: Vec<Rect>,
+    pub cut: usize,
+}
+
+impl Rebuilt {
+    /// How many tiles' polygons changed.
+    pub fn changed(&self) -> usize {
+        self.squares.len()
+    }
 }
 
 /// A navigation mesh kept as tiles, rebuilt tile by tile ([`TiledNavMesh::rebuild`]).
@@ -242,8 +289,29 @@ impl TiledNavMesh {
     }
 
     /// The mesh for `obstacles` now, cutting again only the tiles whose inputs changed (see the
-    /// header); answers how many were cut. On a fault the mesh is left as it was.
-    pub fn rebuild(&mut self, obstacles: &[Solid]) -> Result<usize, TriangulateError> {
+    /// header). On a fault the mesh is left as it was.
+    pub fn rebuild(&mut self, obstacles: &[Solid]) -> Result<Rebuilt, TriangulateError> {
+        self.rebuild_where(obstacles, None)
+    }
+
+    /// [`TiledNavMesh::rebuild`] when only obstacles within `changed` changed: every obstacle
+    /// added, removed or moved since the last rebuild has its box (where it was and where it is)
+    /// inside one of these rectangles, and the rest are listed in the same order as before. Only
+    /// the tiles such a box reaches gather and compare their inputs; the rest are kept as they
+    /// are. Gives what [`TiledNavMesh::rebuild`] gives.
+    pub fn rebuild_area(
+        &mut self,
+        obstacles: &[Solid],
+        changed: &[Rect],
+    ) -> Result<Rebuilt, TriangulateError> {
+        self.rebuild_where(obstacles, Some(changed))
+    }
+
+    fn rebuild_where(
+        &mut self,
+        obstacles: &[Solid],
+        changed: Option<&[Rect]>,
+    ) -> Result<Rebuilt, TriangulateError> {
         let size = self.tile_size;
         // Tiles cover only where a walker may stand: the boundary's box shrunk by the reach.
         let Some(bounds) = bounds_of(&self.boundary)
@@ -252,7 +320,7 @@ impl TiledNavMesh {
         else {
             self.tiles.clear();
             self.mesh = NavMesh::default();
-            return Ok(0);
+            return Ok(Rebuilt::default());
         };
         let (c0, c1) = (
             bounds.min_x.div_euclid(size),
@@ -262,113 +330,203 @@ impl TiledNavMesh {
             bounds.min_y.div_euclid(size),
             (bounds.max_y - 1).div_euclid(size),
         );
+        let columns = (c1 - c0 + 1) as usize;
+        let square_at = |row: i64, column: i64| {
+            Rect::new(
+                column * size,
+                row * size,
+                (column + 1) * size,
+                (row + 1) * size,
+            )
+        };
+        let count = columns * (r1 - r0 + 1) as usize;
+        // The same tiles as before, square for square: then a tile is found by its index and only
+        // the tiles round the change are joined again.
+        let same_layout = self.tiles.len() == count
+            && self.tiles.first().map(|t| t.square) == Some(square_at(r0, c0))
+            && self.tiles.last().map(|t| t.square) == Some(square_at(r1, c1));
+        let reaches_change: Option<Vec<Rect>> = changed.filter(|_| same_layout).map(|rects| {
+            rects
+                .iter()
+                .map(|r| grown(*r, 2 * self.reach + 2))
+                .collect()
+        });
         let boxes = reach_boxes(obstacles, self.reach);
         // Each old tile by its south-west corner; nothing of `self` changes until every new
         // tile is cut, so a fault leaves the mesh and its tiles as they were.
-        let old: BTreeMap<(i64, i64), usize> = self
-            .tiles
-            .iter()
-            .enumerate()
-            .map(|(i, t)| ((t.square.min_x, t.square.min_y), i))
-            .collect();
-        // Each tile in order: an old one kept (its index) or one cut afresh.
-        let mut plan: Vec<Planned> = Vec::new();
+        // With the same layout a tile is found by its place in the grid.
+        let old: BTreeMap<(i64, i64), usize> = if same_layout {
+            BTreeMap::new()
+        } else {
+            self.tiles
+                .iter()
+                .enumerate()
+                .map(|(i, t)| ((t.square.min_x, t.square.min_y), i))
+                .collect()
+        };
+        // Each tile in order: an old one kept, its earlier cut taken back, or one cut afresh.
+        let mut plan: Vec<Planned> = Vec::with_capacity(count);
         let mut cut = 0;
         for row in r0..=r1 {
             for column in c0..=c1 {
-                let square = Rect::new(
-                    column * size,
-                    row * size,
-                    (column + 1) * size,
-                    (row + 1) * size,
-                );
+                let square = square_at(row, column);
                 let reaches = grown(square, 1);
+                let found = if same_layout {
+                    Some(plan.len())
+                } else {
+                    old.get(&(square.min_x, square.min_y)).copied()
+                }
+                .filter(|&i| self.tiles[i].square == square);
+                if let (Some(kept), Some(change)) = (found, &reaches_change) {
+                    if !change.iter().any(|&g| overlap(g, reaches)) {
+                        // The caller's promise (`rebuild_area`), checked in a debug build.
+                        #[cfg(debug_assertions)]
+                        {
+                            let inputs: Vec<&Solid> = obstacles
+                                .iter()
+                                .zip(&boxes)
+                                .filter(|(_, g)| g.is_some_and(|g| overlap(g, reaches)))
+                                .map(|(s, _)| s)
+                                .collect();
+                            let had: Vec<&Solid> = self.tiles[kept].cut.inputs.iter().collect();
+                            debug_assert_eq!(
+                                inputs, had,
+                                "rebuild_area: an obstacle changed outside the area given"
+                            );
+                        }
+                        plan.push(Planned::Kept(kept));
+                        continue;
+                    }
+                }
                 let inputs: Vec<Solid> = obstacles
                     .iter()
                     .zip(&boxes)
                     .filter(|(_, g)| g.is_some_and(|g| overlap(g, reaches)))
                     .map(|(s, _)| s.clone())
                     .collect();
-                if let Some(&kept) = old
-                    .get(&(square.min_x, square.min_y))
-                    .filter(|&&i| self.tiles[i].square == square && self.tiles[i].inputs == inputs)
-                {
-                    plan.push(Planned::Kept(kept));
-                    continue;
+                if let Some(i) = found {
+                    let tile = &self.tiles[i];
+                    if tile.cut.inputs == inputs {
+                        plan.push(Planned::Kept(i));
+                        continue;
+                    }
+                    if tile.earlier.as_ref().is_some_and(|e| e.inputs == inputs) {
+                        plan.push(Planned::TakenBack(i));
+                        continue;
+                    }
                 }
                 let polygons = cut_tile(&self.boundary, &inputs, self.reach, square)?;
                 cut += 1;
-                plan.push(Planned::Cut(Tile {
+                plan.push(Planned::Cut {
                     square,
-                    inputs,
-                    polygons,
-                }));
+                    cut: Cut { inputs, polygons },
+                    old: found,
+                });
             }
         }
         let mut old_tiles: Vec<Option<Tile>> = self.tiles.drain(..).map(Some).collect();
-        self.tiles = plan
-            .into_iter()
-            .filter_map(|step| match step {
+        let mut changed_tiles = Vec::new();
+        for (index, step) in plan.into_iter().enumerate() {
+            let tile = match step {
                 Planned::Kept(kept) => old_tiles[kept].take(),
-                Planned::Cut(tile) => Some(tile),
-            })
+                Planned::TakenBack(kept) => old_tiles[kept].take().map(|mut tile| {
+                    if let Some(earlier) = tile.earlier.as_mut() {
+                        std::mem::swap(&mut tile.cut, earlier);
+                    }
+                    changed_tiles.push(index);
+                    tile
+                }),
+                Planned::Cut { square, cut, old } => {
+                    changed_tiles.push(index);
+                    let earlier = old
+                        .and_then(|i| old_tiles[i].take())
+                        .map(|tile| Box::new(tile.cut));
+                    Some(Tile {
+                        square,
+                        cut,
+                        joined: Vec::new(),
+                        earlier,
+                    })
+                }
+            };
+            if let Some(tile) = tile {
+                self.tiles.push(tile);
+            }
+        }
+        let rebuilt = Rebuilt {
+            squares: changed_tiles
+                .iter()
+                .map(|&i| self.tiles[i].square)
+                .collect(),
+            cut,
+        };
+        if !same_layout || self.tiles.len() != count {
+            for index in 0..self.tiles.len() {
+                self.tiles[index].joined = self.joined(index, columns);
+            }
+            self.mesh = NavMesh::from_convex_polygons(
+                self.tiles
+                    .iter()
+                    .flat_map(|t| t.joined.iter().cloned())
+                    .collect(),
+            );
+            return Ok(rebuilt);
+        }
+        if changed_tiles.is_empty() {
+            return Ok(rebuilt);
+        }
+        // Join again the tiles cut and the four beside each, and patch the mesh there.
+        let mut rejoin = BTreeSet::new();
+        for &index in &changed_tiles {
+            rejoin.insert(index);
+            rejoin.extend(neighbours(index, columns, count));
+        }
+        let mut squares = Vec::with_capacity(rejoin.len());
+        for &index in &rejoin {
+            self.tiles[index].joined = self.joined(index, columns);
+            squares.push(self.tiles[index].square);
+        }
+        let added: Vec<&[Polygon]> = rejoin
+            .iter()
+            .map(|&i| self.tiles[i].joined.as_slice())
             .collect();
-        self.mesh = join_tiles(&self.tiles, size);
-        Ok(cut)
+        let mesh = std::mem::take(&mut self.mesh).patched(&squares, &added);
+        self.mesh = mesh;
+        Ok(rebuilt)
     }
+
+    /// Tile `index`'s polygons joined to its edge neighbours' (`join`).
+    fn joined(&self, index: usize, columns: usize) -> Vec<Polygon> {
+        let beside: Vec<&[Polygon]> = neighbours(index, columns, self.tiles.len())
+            .map(|i| self.tiles[i].cut.polygons.as_slice())
+            .collect();
+        let tile = &self.tiles[index];
+        join::join_tile(tile.square, &tile.cut.polygons, &beside)
+    }
+}
+
+/// The tiles beside tile `index` across an edge, in a grid `columns` wide of `count` tiles.
+fn neighbours(index: usize, columns: usize, count: usize) -> impl Iterator<Item = usize> {
+    let column = index % columns;
+    [
+        (column > 0).then(|| index - 1),
+        (column + 1 < columns).then(|| index + 1),
+        index.checked_sub(columns),
+        Some(index + columns).filter(|&i| i < count),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// One tile of a re-cut mesh, in order: an old tile kept as it was (its index among the old
-/// tiles), or one cut afresh because its square or its obstacles changed.
+/// tiles), an old tile whose earlier cut is taken back, or one cut afresh because its square or
+/// its obstacles changed (the old tile at its square, whose cut it keeps as the earlier one).
 enum Planned {
     Kept(usize),
-    Cut(Tile),
-}
-
-/// The tiles' polygons as one mesh, each edge along a tile line split at every corner the other
-/// side has on it (see the header).
-fn join_tiles(tiles: &[Tile], size: i64) -> NavMesh {
-    let on_line = |v: i64| v.rem_euclid(size) == 0;
-    let mut by_x: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
-    let mut by_y: BTreeMap<i64, BTreeSet<i64>> = BTreeMap::new();
-    for p in tiles.iter().flat_map(|t| t.polygons.iter().flatten()) {
-        if on_line(p.x) {
-            by_x.entry(p.x).or_default().insert(p.y);
-        }
-        if on_line(p.y) {
-            by_y.entry(p.y).or_default().insert(p.x);
-        }
-    }
-    let polygons: Vec<Polygon> = tiles
-        .iter()
-        .flat_map(|t| t.polygons.iter())
-        .map(|polygon| {
-            let mut out = Vec::with_capacity(polygon.len());
-            for i in 0..polygon.len() {
-                let (a, b) = (polygon[i], polygon[(i + 1) % polygon.len()]);
-                out.push(a);
-                if a.x == b.x && on_line(a.x) {
-                    if let Some(ys) = by_x.get(&a.x) {
-                        let between = ys.range(a.y.min(b.y) + 1..a.y.max(b.y));
-                        let mut points: Vec<Point> = between.map(|&y| Point::new(a.x, y)).collect();
-                        if a.y > b.y {
-                            points.reverse();
-                        }
-                        out.extend(points);
-                    }
-                } else if a.y == b.y && on_line(a.y) {
-                    if let Some(xs) = by_y.get(&a.y) {
-                        let between = xs.range(a.x.min(b.x) + 1..a.x.max(b.x));
-                        let mut points: Vec<Point> = between.map(|&x| Point::new(x, a.y)).collect();
-                        if a.x > b.x {
-                            points.reverse();
-                        }
-                        out.extend(points);
-                    }
-                }
-            }
-            out
-        })
-        .collect();
-    NavMesh::from_convex_polygons(polygons)
+    TakenBack(usize),
+    Cut {
+        square: Rect,
+        cut: Cut,
+        old: Option<usize>,
+    },
 }
