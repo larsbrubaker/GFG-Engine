@@ -259,6 +259,26 @@ impl BoundClip {
         self.tracks.len()
     }
 
+    /// The times the clip is keyed at, every channel's together, ascending with no repeats, the
+    /// clip's end left out when its start is keyed too (a loop's last key is its first again):
+    /// what a contact sheet counts as the clip's own frames.
+    pub fn key_times(&self) -> Vec<f32> {
+        let mut times: Vec<f32> = (self.tracks.iter())
+            .flat_map(|track| {
+                let t = track.translation.as_ref().map(|c| &c.times[..]);
+                let r = track.rotation.as_ref().map(|c| &c.times[..]);
+                let s = track.scale.as_ref().map(|c| &c.times[..]);
+                [t, r, s].into_iter().flatten().flatten().copied()
+            })
+            .collect();
+        times.sort_by(f32::total_cmp);
+        times.dedup();
+        if times.len() > 1 && times.first() == Some(&0.0) && times.last() == Some(&self.duration) {
+            times.pop();
+        }
+        times
+    }
+
     /// Each track's bone (by index) with its translation keys and its scale keys, empty for a
     /// part it leaves at rest: everything a sample of this clip can place that bone at
     /// (`reach.rs`).

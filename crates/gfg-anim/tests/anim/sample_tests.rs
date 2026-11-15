@@ -1,6 +1,7 @@
 // Clips: binding to a skeleton (and what it refuses, by name: bones, key times, key values) and
 // sampling at a time: between keys, held keys, keys sharing a time, wrapping and holding at the
-// ends (infinite and not-a-number times too), and bones the clip leaves alone.
+// ends (infinite and not-a-number times too), and bones the clip leaves alone; and the times a
+// clip is keyed at, every channel's together.
 
 use glam::{Quat, Vec3};
 use xrpg_anim::{skin_matrices, BoundClip, Clip, Interpolation, Pose, Track};
@@ -425,4 +426,33 @@ fn a_clip_whose_keys_could_overflow_the_skin_matrices_is_refused_by_name() {
         skin_matrices(&skeleton, &pose, &mut skin).expect("the pose fits");
         assert!(skin.iter().all(|m| m.is_finite()), "at {time} s");
     }
+}
+
+#[test]
+fn a_clips_key_times_are_every_channels_together_its_end_left_out_when_it_repeats_the_start() {
+    let mut hand = track("hand");
+    hand.translation = Some(channel(
+        &[(0.0, Vec3::X), (0.5, Vec3::Y), (1.0, Vec3::X)],
+        Interpolation::Linear,
+    ));
+    hand.rotation = Some(channel(
+        &[(0.25, yaw(0.0)), (0.5, yaw(90.0))],
+        Interpolation::Linear,
+    ));
+    let mut elbow = track("elbow");
+    elbow.scale = Some(channel(&[(0.75, Vec3::ONE)], Interpolation::Step));
+    // A key at both ends: the end is the loop's start again.
+    let clip = bound(1.0, vec![hand.clone(), elbow]);
+    assert_eq!(clip.key_times(), vec![0.0, 0.25, 0.5, 0.75]);
+    // No key at the start: the end is a key of its own.
+    hand.translation = Some(channel(
+        &[(0.5, Vec3::Y), (1.0, Vec3::X)],
+        Interpolation::Linear,
+    ));
+    let clip = bound(1.0, vec![hand]);
+    assert_eq!(clip.key_times(), vec![0.25, 0.5, 1.0]);
+    // One key alone is kept.
+    let mut still = track("hand");
+    still.translation = Some(channel(&[(0.0, Vec3::X)], Interpolation::Step));
+    assert_eq!(bound(1.0, vec![still]).key_times(), vec![0.0]);
 }
