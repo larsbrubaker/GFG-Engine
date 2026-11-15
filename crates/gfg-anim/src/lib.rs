@@ -53,7 +53,7 @@ mod skeleton;
 
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
 pub use error::AnimError;
-pub use gltf_parse::{glb_buffers, parse_glb};
+pub use gltf_parse::{glb_buffers, parse_glb, REGION_ATTRIBUTE};
 pub use gltf_read::{
     check_accessor, gltf_to_game, read_clips, read_rig, read_rig_from, Expect, Integers, Rig,
     GLTF_TO_GAME,

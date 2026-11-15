@@ -12,8 +12,16 @@
 //! nodes a forest, except an animation channel's target, which the crate never validates:
 //! `gltf_clips.rs` checks that before it reads one. `glb_buffers` then hands the binary chunk to
 //! the readers.
+//!
+//! The one custom vertex attribute a file may carry is `_REGION` (`REGION_ATTRIBUTE`): a body's
+//! region id per vertex, read by the renderer's loader. Any other name starting `_` is refused
+//! here, as the crate refused every one before it read custom attributes at all.
 
 use crate::error::AnimError;
+
+/// The custom vertex attribute a body carries its region ids in, as the glTF crate names it
+/// (the file's `_REGION`, its leading `_` dropped).
+pub const REGION_ATTRIBUTE: &str = "REGION";
 
 /// A file's bytes as a glTF document, checked: every index the glTF crate follows during its
 /// validation is in range, and then the crate's validation passes. Refuses a file that is not
@@ -24,6 +32,7 @@ pub fn parse_glb(bytes: &[u8]) -> Result<gltf::Gltf, AnimError> {
         .map_err(|e| AnimError(format!("not a glb: {e}")))?;
     let json = document.into_json();
     check_validated_indices(&json)?;
+    check_custom_attributes(&json)?;
     check_node_tree(&json)?;
     check_image_sources(&json)?;
     let document = gltf::Document::from_json(json)
@@ -61,6 +70,28 @@ fn check_validated_indices(json: &gltf::json::Root) -> Result<(), AnimError> {
                 let named = [&target.positions, &target.normals, &target.tangents];
                 if let Some(index) = named.into_iter().flatten().find(|i| i.value() >= accessors) {
                     return Err(at("a morph target", index.value()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a custom vertex attribute (a name starting `_`) other than `_REGION`.
+fn check_custom_attributes(json: &gltf::json::Root) -> Result<(), AnimError> {
+    for (m, mesh) in json.meshes.iter().enumerate() {
+        for (p, primitive) in mesh.primitives.iter().enumerate() {
+            for semantic in primitive.attributes.keys() {
+                if let gltf::json::validation::Checked::Valid(gltf::Semantic::Extras(name)) =
+                    semantic
+                {
+                    if name != REGION_ATTRIBUTE {
+                        return Err(AnimError(format!(
+                            "mesh {m}, primitive {p} has the attribute _{name}: the only custom \
+                             attribute the game reads is _{REGION_ATTRIBUTE}, a body's region \
+                             per vertex"
+                        )));
+                    }
                 }
             }
         }
