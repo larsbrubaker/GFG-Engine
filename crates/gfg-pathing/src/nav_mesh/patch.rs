@@ -14,6 +14,8 @@
 //! edges are looked up again among those polygons alone, the last polygon in order holding the
 //! edge winning as it does in a fresh numbering. Regions are numbered again whole: a flat walk.
 
+use std::sync::OnceLock;
+
 use super::{lowest_first, number_regions, NavMesh, NavPolygon};
 use crate::point::{Point, Polygon, Rect};
 
@@ -38,6 +40,7 @@ impl NavMesh {
             vertices: old_vertices,
             polygons: old_polygons,
             region_count: self_regions,
+            search,
         } = self;
         // Every square within one box, so most points are passed over at once.
         let all = squares.iter().fold(None, |acc: Option<Rect>, s| {
@@ -51,10 +54,12 @@ impl NavMesh {
             }))
         });
         let Some(all) = all else {
+            // Nothing replaced: the same mesh, its setup still true of it.
             return NavMesh {
                 vertices: old_vertices,
                 polygons: old_polygons,
                 region_count: self_regions,
+                search,
             };
         };
         let in_one = |points: &mut dyn Iterator<Item = Point>| -> bool {
@@ -201,6 +206,7 @@ impl NavMesh {
             vertices,
             polygons,
             region_count,
+            search: OnceLock::new(),
         }
     }
 }

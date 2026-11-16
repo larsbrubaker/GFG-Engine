@@ -30,6 +30,7 @@
 //!   only the tiles it reaches and gives the mesh a full build does.
 //! - `nav_search`: the truly shortest route across the mesh (after Polyanya), or to the
 //!   reachable point nearest a goal that cannot be reached.
+//! - `nav_turn`: the corners where that route can turn, and which way it can go on from them.
 //!
 //! What was left behind, and why: the original's quadtrees and k-d tree only sped up lookups
 //! that are done here by walking the polygons in order, which gives the same answers; a
@@ -48,7 +49,8 @@
 //! requests (`network::PathNetwork::clear_temporary`), so the order of requests is part of
 //! "the same requests", unless the caller asks it to forget (`PathFinder::forget_requests`),
 //! so that a route depends only on the outlines it is asked over. A `MeshSearch` remembers
-//! nothing between requests.
+//! nothing between requests; the setup it searches with is the mesh's own, made on the mesh's
+//! first search from the mesh alone, so keeping it changes no route.
 
 pub mod clean;
 pub mod distance_map;
@@ -58,6 +60,7 @@ pub mod nav_repair;
 pub mod nav_search;
 pub mod nav_tiles;
 pub mod nav_triangulate;
+mod nav_turn;
 pub mod network;
 pub mod path_finder;
 pub mod pathing_data;

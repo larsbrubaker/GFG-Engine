@@ -13,6 +13,10 @@ mod reach_tests;
 mod search_tests;
 #[path = "navmesh/tiles_tests.rs"]
 mod tiles_tests;
+#[path = "navmesh/turning_tests.rs"]
+mod turning_tests;
+#[path = "navmesh/visibility_tests.rs"]
+mod visibility_tests;
 
 use xrpg_pathing::{NavMesh, Point, Polygon};
 

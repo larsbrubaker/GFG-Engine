@@ -13,18 +13,27 @@
 //! every time.
 //!
 //! Expanding a node: the goal, if it is in the polygon and in view, ends a candidate route;
-//! every outline corner of the polygon in view becomes a new root, whether or not a shortest
-//! route could turn there (the paper roots only at corners where the route can bend round an
-//! obstacle; rooting at every visible one makes more nodes, never a longer route, and
-//! `MeshRoute::nodes` counts them); every far edge with a polygon beyond, where it shows
-//! through the interval, becomes a node with the same root. A new root looks out from its fan:
-//! the polygons round its corner joined by the edges they share there, starting from the one
-//! the route arrived in. Where two obstacles touch at a point the corner has a fan on each
-//! side, and a route never passes from one to the other (a body cannot pass through a point),
-//! which is also how `nav_mesh` divides the region into parts. The start looks out from every
+//! every outline corner of the polygon in view where a shortest route could turn becomes a new
+//! root; every far edge with a polygon beyond, where it shows through the interval, becomes a
+//! node with the same root. A route turns only round an obstacle: at a corner whose walkable
+//! side is wider than a straight line, arriving on a line that does not run on into the
+//! obstacle, and going on between that line carried past the corner and the outline edge on the
+//! obstacle's side (`nav_turn`). A shortest route is taut, bending only so, so no shortest
+//! route is lost; the decision is whole-number orientation tests on the corner, its two outline
+//! neighbours and the root it came from. A new root looks out from its fan (the polygons round
+//! its corner joined by the edges they share there) only within that view, clipped to each
+//! polygon's angle at the corner so the polygon's far edges are looked through as from an
+//! interval. Where two obstacles touch at a point the corner has a fan on each side, and a
+//! route never passes from one to the other (a body cannot pass through a point), which is also
+//! how `nav_mesh` divides the region into parts. The start looks out from every
 //! polygon of its part it stands in or on the edge of, so a start on an edge or a corner needs
 //! nothing special. Each fan keeps the shortest distance it has been reached by, and nodes from
-//! a root that has since been reached more cheaply are dropped. The open list orders by
+//! a root that has since been reached more cheaply are dropped. That stays safe with views that
+//! depend on the way in: were a shortest route to go on from the corner where the cheaper
+//! arrival's view does not reach, the cheaper arrival followed by the same going-on would be a
+//! route no longer, so shortest too, so taut, so inside that view after all. Rooting at every
+//! corner in view, looking every way (`find_route_rooting_everywhere`), finds the same lengths
+//! by many more nodes; a test holds the two together. The open list orders by
 //! estimated length, then by the order nodes were made: ties are explicit.
 //!
 //! A goal outside the mesh or in a part the start cannot reach is replaced by the reachable
@@ -35,12 +44,18 @@
 //! or goal further out than `nav_triangulate::LARGEST_COORDINATE` is refused, which keeps every
 //! product in 128 bits. Points are located by walking the polygons in order
 //! (`NavMesh::polygons_containing`); a spatial index is for when a measurement asks for one.
+//!
+//! The fans and turns a search needs (`SearchSetup`) are worked out from the mesh alone and kept
+//! by the mesh, made on its first search (`NavMesh::search_setup`): the first route after a mesh
+//! is built or re-cut pays for them, later ones do not, and since they depend on nothing but the
+//! mesh every route is the same whichever search made them.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
 use crate::nav_mesh::{cross, NavMesh};
 use crate::nav_triangulate::LARGEST_COORDINATE;
+use crate::nav_turn::{fan_turns, Turn};
 use crate::point::Point;
 
 /// A route across the mesh.
@@ -55,6 +70,8 @@ pub struct MeshRoute {
     pub goal_reached: bool,
     /// How many search nodes were made finding it: a measure of the search's work.
     pub nodes: usize,
+    /// How many of those nodes were new roots: corners a route was tried bending at.
+    pub roots: usize,
 }
 
 /// Why no route could be planned.
@@ -151,13 +168,15 @@ struct Node {
 }
 
 /// One root a route can bend at: its point, how far the route to it is, which root it came
-/// from, and the fan of polygons round a corner it looks out from (None for the start).
+/// from, the fan of polygons round a corner it looks out from and the rays `(left, right)` it
+/// looks between ([`Turn::view`]; None for the start, which looks every way).
 #[derive(Clone, Copy, Debug)]
 struct RootRecord {
     point: Point,
     g: f64,
     parent: Option<usize>,
     fan: Option<usize>,
+    view: Option<(Point, Point)>,
 }
 
 struct Open {
@@ -191,6 +210,14 @@ impl Ord for Open {
 #[derive(Clone, Debug)]
 pub struct MeshSearch<'a> {
     mesh: &'a NavMesh,
+    setup: &'a SearchSetup,
+}
+
+/// What a search across one mesh is set up with, worked out from the mesh alone: the mesh keeps
+/// it, made on its first search (`NavMesh::search_setup`), so later routes do not work it out
+/// again. Being a function of the mesh alone, keeping it changes no route.
+#[derive(Clone, Debug)]
+pub(crate) struct SearchSetup {
     /// The fans: each a run of polygons round one vertex joined by the edges they share there,
     /// in order. Where obstacles touch at a point, the vertex has a fan on each side.
     fans: Vec<Vec<usize>>,
@@ -198,6 +225,10 @@ pub struct MeshSearch<'a> {
     fan_of: Vec<Vec<usize>>,
     /// For each vertex, whether it lies on the region's outline, where a route may bend.
     is_corner: Vec<bool>,
+    /// For each fan, where a route can bend round its corner: the corner and the outline's two
+    /// neighbouring vertices, the one after it and the one before it, when the walkable side
+    /// between them is wider than a straight line. None where no shortest route turns.
+    turns: Vec<Option<Turn>>,
 }
 
 fn find_set(parent: &mut [usize], mut x: usize) -> usize {
@@ -216,10 +247,14 @@ struct Search<'s, 'a> {
     open: BinaryHeap<Open>,
     sequence: u64,
     best_at_fan: Vec<f64>,
+    /// Root at every outline corner in view, each looking out over its whole fan: the search
+    /// before roots were narrowed to where a route turns, kept to check that narrowing against.
+    every_corner: bool,
 }
 
-impl<'a> MeshSearch<'a> {
-    pub fn new(mesh: &'a NavMesh) -> MeshSearch<'a> {
+impl SearchSetup {
+    /// What a search across `mesh` needs: its fans and the corners a route can turn at.
+    pub(crate) fn new(mesh: &NavMesh) -> SearchSetup {
         let count = mesh.vertices().len();
         let mut is_corner = vec![false; count];
         // One slot per corner of each polygon; slots for the same vertex on either side of an
@@ -267,11 +302,23 @@ impl<'a> MeshSearch<'a> {
             }
             fan_of.push(corners);
         }
-        MeshSearch {
-            mesh,
+        let turns = fan_turns(mesh, &fans, &fan_of);
+        SearchSetup {
             fans,
             fan_of,
             is_corner,
+            turns,
+        }
+    }
+}
+
+impl<'a> MeshSearch<'a> {
+    /// A search across `mesh`, with the setup the mesh keeps: made on the mesh's first search
+    /// (about half a millisecond on a large level), then kept for every later one.
+    pub fn new(mesh: &'a NavMesh) -> MeshSearch<'a> {
+        MeshSearch {
+            mesh,
+            setup: mesh.search_setup(),
         }
     }
 
@@ -282,6 +329,55 @@ impl<'a> MeshSearch<'a> {
     fn corner(&self, polygon: usize, i: usize) -> Point {
         let corners = &self.mesh.polygons()[polygon].corners;
         self.mesh.vertices()[corners[i % corners.len()]]
+    }
+
+    /// The part of a corner's view `(left, right)` inside `polygon`, one of the polygons of the
+    /// corner's fan `fan`: the rays bounding both the view and the polygon's angle at the corner,
+    /// or None where they do not meet. Each is at most half a turn (the polygon's exactly half
+    /// where the corner lies on a straight side of it), so their overlap is one angle, and inside
+    /// it the polygon's far edges are looked through as from an interval: `look` counts a far
+    /// edge's end exactly behind the corner on a ray's line as half a turn round, inside an angle
+    /// of half a turn.
+    fn clip(
+        &self,
+        polygon: usize,
+        fan: usize,
+        (left, right): (Point, Point),
+    ) -> Option<(Point, Point)> {
+        let k = self.setup.fan_of[polygon].iter().position(|&f| f == fan)?;
+        let (at, after, before) = (
+            self.corner(polygon, k),
+            self.corner(polygon, k + 1),
+            self.corner(polygon, k + self.mesh.polygons()[polygon].corners.len() - 1),
+        );
+        // Whether the ray through `x` lies in the angle counter-clockwise from the ray through
+        // `r` to the ray through `l`, at most half a turn, edges included. An angle of one ray
+        // (a route carried straight on along a wall) holds only that ray, not its opposite.
+        let ahead = |p: Point, q: Point| {
+            (p.x - at.x) as i128 * (q.x - at.x) as i128
+                + (p.y - at.y) as i128 * (q.y - at.y) as i128
+                > 0
+        };
+        let within = |x: Point, r: Point, l: Point| {
+            cross(at, r, x) >= 0
+                && cross(at, x, l) >= 0
+                && (cross(at, r, l) != 0 || !ahead(r, l) || ahead(r, x))
+        };
+        let clipped_right = if within(after, right, left) {
+            after
+        } else if within(right, after, before) {
+            right
+        } else {
+            return None;
+        };
+        let clipped_left = if within(before, right, left) {
+            before
+        } else if within(left, after, before) {
+            left
+        } else {
+            return None;
+        };
+        Some((clipped_left, clipped_right))
     }
 
     /// Whether `point` is inside `polygon` or on its edge.
@@ -313,6 +409,27 @@ impl<'a> MeshSearch<'a> {
     /// The shortest route from `start` to `goal`, or to the reachable point nearest `goal`
     /// when `goal` cannot be reached.
     pub fn find_route(&self, start: Point, goal: Point) -> Result<MeshRoute, SearchError> {
+        self.route(start, goal, false)
+    }
+
+    /// [`MeshSearch::find_route`] rooting at every outline corner in view, each root looking out
+    /// over its whole fan: the same length of route by many more nodes. Not for play: a test
+    /// holds `find_route`'s narrower rooting to it.
+    #[doc(hidden)]
+    pub fn find_route_rooting_everywhere(
+        &self,
+        start: Point,
+        goal: Point,
+    ) -> Result<MeshRoute, SearchError> {
+        self.route(start, goal, true)
+    }
+
+    fn route(
+        &self,
+        start: Point,
+        goal: Point,
+        every_corner: bool,
+    ) -> Result<MeshRoute, SearchError> {
         let (start_polygons, region, reachable) = start_part(self.mesh, start, goal)?;
         let end = if reachable {
             goal
@@ -327,11 +444,13 @@ impl<'a> MeshSearch<'a> {
                 g: 0.0,
                 parent: None,
                 fan: None,
+                view: None,
             }],
             nodes: Vec::new(),
             open: BinaryHeap::new(),
             sequence: 0,
-            best_at_fan: vec![f64::INFINITY; self.fans.len()],
+            best_at_fan: vec![f64::INFINITY; self.setup.fans.len()],
+            every_corner,
         };
         let mut route = search
             .run(&start_polygons)
@@ -357,6 +476,7 @@ impl<'a> MeshSearch<'a> {
             length,
             goal_reached: reachable,
             nodes: search.nodes.len(),
+            roots: search.roots.len() - 1,
         })
     }
 }
@@ -416,7 +536,16 @@ impl Search<'_, '_> {
     /// reached that corner's fan as cheaply.
     fn push_root(&mut self, parent: usize, polygon: usize, corner: usize) {
         let point = self.search.corner(polygon, corner);
-        let fan = self.search.fan_of[polygon][corner];
+        let fan = self.search.setup.fan_of[polygon][corner];
+        let view = if self.every_corner {
+            None
+        } else {
+            let from = self.roots[parent].point;
+            let Some(view) = self.search.setup.turns[fan].and_then(|t| t.view(from)) else {
+                return;
+            };
+            Some(view)
+        };
         let g = self.roots[parent].g + distance(self.roots[parent].point, point);
         if g >= self.best_at_fan[fan] {
             return;
@@ -427,6 +556,7 @@ impl Search<'_, '_> {
             g,
             parent: Some(parent),
             fan: Some(fan),
+            view,
         });
         let root = self.roots.len() - 1;
         self.push(
@@ -462,11 +592,24 @@ impl Search<'_, '_> {
                     return Some(route);
                 }
                 NodeKind::Root => {
-                    // Only the fan the route arrived in: a walker cannot pass through the point
-                    // where two obstacles touch.
-                    let fan = self.roots[node.root].fan.unwrap_or(0);
-                    let polygons = self.search.fans[fan].clone();
-                    self.expand_root(node.root, &polygons);
+                    // Only the fan the route arrived in (a walker cannot pass through the point
+                    // where two obstacles touch), and only where the route turns round its
+                    // obstacle.
+                    let record = self.roots[node.root];
+                    let search = self.search;
+                    let Some(fan) = record.fan else {
+                        continue;
+                    };
+                    match record.view {
+                        Some(view) => {
+                            for &polygon in &search.setup.fans[fan] {
+                                if let Some((left, right)) = search.clip(polygon, fan, view) {
+                                    self.look(node.root, polygon, None, left, right);
+                                }
+                            }
+                        }
+                        None => self.expand_root(node.root, &search.setup.fans[fan]),
+                    }
                 }
                 NodeKind::Interval {
                     polygon,
@@ -474,7 +617,7 @@ impl Search<'_, '_> {
                     left,
                     right,
                 } => {
-                    self.expand_interval(node.root, polygon, edge, left, right);
+                    self.look(node.root, polygon, Some(edge), left, right);
                 }
             }
         }
@@ -491,7 +634,9 @@ impl Search<'_, '_> {
             let n = self.search.mesh.polygons()[polygon].corners.len();
             for i in 0..n {
                 let vertex = self.search.mesh.polygons()[polygon].corners[i];
-                if self.search.is_corner[vertex] && self.search.mesh.vertices()[vertex] != point {
+                if self.search.setup.is_corner[vertex]
+                    && self.search.mesh.vertices()[vertex] != point
+                {
                     self.push_root(root, polygon, i);
                 }
             }
@@ -572,28 +717,57 @@ impl Search<'_, '_> {
         }
     }
 
-    fn expand_interval(
+    /// Looking from `root` into `polygon` between the rays through `left` and `right`: through
+    /// its edge `edge` from an interval, or from a corner of it when `edge` is None.
+    fn look(
         &mut self,
         root: usize,
         polygon: usize,
-        edge: usize,
+        edge: Option<usize>,
         left: Point,
         right: Point,
     ) {
         let point = self.roots[root].point;
-        let in_view = |p: Point| cross(point, left, p) <= 0 && cross(point, right, p) >= 0;
+        // Along a ray, ahead of the root (not exactly behind it).
+        let ahead = |ray: Point, p: Point| {
+            (ray.x - point.x) as i128 * (p.x - point.x) as i128
+                + (ray.y - point.y) as i128 * (p.y - point.y) as i128
+                >= 0
+        };
+        // A view of one ray (a route carried straight on along a wall) sees only ahead.
+        let one_ray = cross(point, right, left) == 0 && ahead(right, left);
+        let in_view = |p: Point| {
+            cross(point, left, p) <= 0
+                && cross(point, right, p) >= 0
+                && (!one_ray || ahead(right, p))
+        };
+        // Strictly counter-clockwise of the right ray, within half a turn, and strictly
+        // clockwise of the left: a point exactly behind the root on a ray's line is half a turn
+        // round, which a view of half a turn (from a corner where a polygon runs straight on)
+        // reaches.
+        let past_right = |p: Point| {
+            let side = cross(point, right, p);
+            side > 0 || (side == 0 && !ahead(right, p))
+        };
+        let before_left = |p: Point| {
+            let side = cross(point, left, p);
+            side < 0 || (side == 0 && !ahead(left, p))
+        };
         if self.search.contains(polygon, self.goal) && in_view(self.goal) {
             self.push_goal(root);
         }
         let n = self.search.mesh.polygons()[polygon].corners.len();
         for i in 0..n {
             let vertex = self.search.mesh.polygons()[polygon].corners[i];
-            if self.search.is_corner[vertex] && in_view(self.search.mesh.vertices()[vertex]) {
+            let at = self.search.mesh.vertices()[vertex];
+            if self.search.setup.is_corner[vertex] && at != point && in_view(at) {
                 self.push_root(root, polygon, i);
             }
         }
         for i in 0..n {
-            if i == edge {
+            // The edge looked through, and (from a corner) the two edges meeting there, which
+            // face neither way.
+            if Some(i) == edge {
                 continue;
             }
             let (edge_right, edge_left) = (
@@ -601,8 +775,8 @@ impl Search<'_, '_> {
                 self.search.corner(polygon, i + 1),
             );
             if cross(edge_right, edge_left, point) <= 0
-                || cross(point, right, edge_left) <= 0
-                || cross(point, left, edge_right) >= 0
+                || !past_right(edge_left)
+                || !before_left(edge_right)
             {
                 continue;
             }

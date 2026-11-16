@@ -23,11 +23,22 @@
 //! (`polygons_containing`, exact) and the point of the mesh, or of one region, nearest another
 //! (`nearest_point`, `nearest_point_in_region`), so a holder can test standing and put a walker
 //! back on the mesh without building a `MeshSearch`.
+//!
+//! A mesh carries its route search's setup (`nav_search::SearchSetup`: its fans and the corners
+//! a route can turn at), made on its first search and kept for the next. The setup is worked
+//! out from the mesh alone, so keeping it changes no route and no answer is any less
+//! deterministic. A mesh is never changed in place: a build, a patch or a tile's re-cut makes a
+//! new `NavMesh` whose setup starts unmade, so a setup is never stale; a patch given no squares
+//! replaces nothing and returns the same mesh, which keeps its setup. A clone keeps the setup it
+//! was made with (the same mesh); equality and the debug form leave it out, so a patched mesh
+//! still equals a fresh build.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::OnceLock;
 
 use crate::nav_region::{walkable_region, walkable_region_of_solids, Solid};
 use crate::nav_repair::repair_crossings;
+use crate::nav_search::SearchSetup;
 use crate::nav_triangulate::{triangulate_region, Triangles, TriangulateError};
 use crate::point::{Point, Polygon};
 
@@ -46,11 +57,34 @@ pub struct NavPolygon {
 }
 
 /// A walkable region as convex polygons.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Default)]
 pub struct NavMesh {
     vertices: Vec<Point>,
     polygons: Vec<NavPolygon>,
     region_count: usize,
+    /// What a route search across this mesh is set up with, made on its first search (see the
+    /// header). Left out of equality and of the debug form.
+    search: OnceLock<SearchSetup>,
+}
+
+impl PartialEq for NavMesh {
+    fn eq(&self, other: &Self) -> bool {
+        self.vertices == other.vertices
+            && self.polygons == other.polygons
+            && self.region_count == other.region_count
+    }
+}
+
+impl Eq for NavMesh {}
+
+impl std::fmt::Debug for NavMesh {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NavMesh")
+            .field("vertices", &self.vertices)
+            .field("polygons", &self.polygons)
+            .field("region_count", &self.region_count)
+            .finish()
+    }
 }
 
 /// Twice the signed area of the triangle `a`, `b`, `c`: positive when it turns left.
@@ -62,6 +96,11 @@ pub(crate) fn cross(a: Point, b: Point, c: Point) -> i128 {
 }
 
 impl NavMesh {
+    /// The route search's setup for this mesh, made on the first call.
+    pub(crate) fn search_setup(&self) -> &SearchSetup {
+        self.search.get_or_init(|| SearchSetup::new(self))
+    }
+
     /// The mesh for a walker of `agent_radius` units: inside `boundaries`, outside
     /// `obstacles`, each solid whatever its winding, keeping the radius from both
     /// (`nav_region::walkable_region`).
@@ -154,6 +193,7 @@ impl NavMesh {
 
         let region_count = number_regions(&mut nav_polygons);
         NavMesh {
+            search: OnceLock::new(),
             vertices,
             polygons: nav_polygons,
             region_count,
