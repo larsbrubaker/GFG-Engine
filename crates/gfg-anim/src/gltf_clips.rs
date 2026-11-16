@@ -1,6 +1,7 @@
 //! A file's animations read as clips (`gltf_read.rs` binds them to the rig's skeleton when
 //! there is one). Each channel becomes one part of the track of the bone its node names; a clip
-//! lasts until its latest key.
+//! lasts until its latest key. An animation may state the ground a cycle of it travels in its
+//! extras, `{"travel": metres}` (`stated_travel`, the rig's `travel`).
 //!
 //! What it refuses, naming the animation and the node: a channel whose target node is past the
 //! end of the node list or whose part is unknown (checked in the file's JSON, before the glTF
@@ -12,6 +13,8 @@
 //! passes. In a skinned file a channel may move only the skin's joints: not the armature above
 //! the root joint, whose frame the skeleton's root carries, nor any other node.
 
+use std::collections::BTreeMap;
+
 use glam::{Quat, Vec3};
 use gltf::accessor::{DataType, Dimensions};
 use gltf::animation::util::ReadOutputs;
@@ -22,6 +25,41 @@ use crate::clip::{Channel, Clip, Interpolation, Track};
 use crate::error::AnimError;
 use crate::gltf_read::{check_accessor, node_label, Expect, Integers};
 use crate::gltf_skin::SkinLayout;
+
+/// The ground a cycle of each animation passes under the figure, by name, where the file states
+/// it: the animation's extras `{"travel": metres}`. An animation with no extras, or extras
+/// without `travel`, states none. Refuses extras that are not a JSON object and a travel that is
+/// not a finite number above zero, naming the animation.
+pub(crate) fn stated_travel(document: &gltf::Document) -> Result<BTreeMap<String, f32>, AnimError> {
+    let mut out = BTreeMap::new();
+    for animation in document.animations() {
+        let (Some(name), Some(raw)) = (animation.name(), animation.extras()) else {
+            continue;
+        };
+        let value: gltf::json::Value = gltf::json::deserialize::from_str(raw.get())
+            .map_err(|e| AnimError(format!("animation \"{name}\": its extras do not read: {e}")))?;
+        let Some(fields) = value.as_object() else {
+            return Err(AnimError(format!(
+                "animation \"{name}\": its extras are {value}, not an object"
+            )));
+        };
+        let Some(travel) = fields.get("travel") else {
+            continue;
+        };
+        match travel.as_f64() {
+            Some(metres) if metres.is_finite() && metres > 0.0 => {
+                out.insert(name.to_string(), metres as f32);
+            }
+            _ => {
+                return Err(AnimError(format!(
+                    "animation \"{name}\" states its travel as {travel}: a cycle's travel is \
+                     metres, a number above zero"
+                )))
+            }
+        }
+    }
+    Ok(out)
+}
 
 /// Every animation as a clip, under the skin's rules when there is one.
 pub(crate) fn clips_of(

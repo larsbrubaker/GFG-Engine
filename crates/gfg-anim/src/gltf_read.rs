@@ -40,12 +40,14 @@
 //! bytes changed at random. A rig's clips are bound to its skeleton as it is read, so every
 //! key `Clip::bind` checks is checked.
 
+use std::collections::BTreeMap;
+
 use glam::{Mat4, Vec3, Vec4};
 use gltf::accessor::{DataType, Dimensions};
 
 use crate::clip::Clip;
 use crate::error::AnimError;
-use crate::gltf_clips::clips_of;
+use crate::gltf_clips::{clips_of, stated_travel};
 use crate::gltf_parse::{glb_buffers, parse_glb};
 use crate::gltf_skin::{the_skin, SkinLayout};
 use crate::skeleton::Skeleton;
@@ -71,6 +73,10 @@ pub fn gltf_to_game(v: Vec3) -> Vec3 {
 pub struct Rig {
     pub skeleton: Skeleton,
     pub clips: Vec<Clip>,
+    /// Metres of ground a cycle of a clip passes under the figure, by clip name, where the file
+    /// states it (`stated_travel`): the art bake knows a captured gait's travel exactly. A clip
+    /// with none stated is measured from its posed feet by whoever plays it.
+    pub travel: BTreeMap<String, f32>,
     joint_remap: Vec<u16>,
 }
 
@@ -114,9 +120,11 @@ pub fn read_rig_from(
     for clip in &clips {
         clip.bind(&skeleton)?;
     }
+    let travel = stated_travel(document)?;
     Ok(Some(Rig {
         skeleton,
         clips,
+        travel,
         joint_remap: layout.remap,
     }))
 }
