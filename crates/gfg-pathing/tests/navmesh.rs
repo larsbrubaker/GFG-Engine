@@ -7,6 +7,8 @@ mod compare_tests;
 mod mesh_tests;
 #[path = "navmesh/outline_tests.rs"]
 mod outline_tests;
+#[path = "navmesh/reach_tests.rs"]
+mod reach_tests;
 #[path = "navmesh/search_tests.rs"]
 mod search_tests;
 #[path = "navmesh/tiles_tests.rs"]

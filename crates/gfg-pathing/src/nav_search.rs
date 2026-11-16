@@ -28,10 +28,13 @@
 //! estimated length, then by the order nodes were made: ties are explicit.
 //!
 //! A goal outside the mesh or in a part the start cannot reach is replaced by the reachable
-//! point nearest it, and the result says so. A start or goal further out than
-//! `nav_triangulate::LARGEST_COORDINATE` is refused, which keeps every product in 128 bits.
-//! Points are located by walking the polygons in
-//! order (`NavMesh::polygons_containing`); a spatial index is for when a measurement asks for one.
+//! point nearest it, and the result says so. Whether it can be reached is known before any node
+//! is made, from the parts the two stand in; `MeshSearch::reaches` answers that alone, with one
+//! difference: a mesh whose polygons do not join as their parts say makes the search fail
+//! (`SearchError::NoRoute`) where `reaches` still answers that the goal can be reached. A start
+//! or goal further out than `nav_triangulate::LARGEST_COORDINATE` is refused, which keeps every
+//! product in 128 bits. Points are located by walking the polygons in order
+//! (`NavMesh::polygons_containing`); a spatial index is for when a measurement asks for one.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -296,27 +299,21 @@ impl<'a> MeshSearch<'a> {
         self.mesh.nearest_point_in_region(region, target)
     }
 
+    /// Whether a route from `start` reaches `goal` on `mesh`: `find_route(start, goal)`'s
+    /// `goal_reached`, answered from the parts of the region the two stand in (`region` of
+    /// `NavPolygon`) without searching, refused as `find_route` refuses. The one answer it does
+    /// not reproduce is a faulty mesh's: where the search runs out of nodes on a goal its part
+    /// holds (`SearchError::NoRoute`), this says the goal can be reached. What asks only whether
+    /// a place can be reached (the level checks) asks this: a search across a large mesh makes
+    /// many thousands of nodes.
+    pub fn reaches(mesh: &NavMesh, start: Point, goal: Point) -> Result<bool, SearchError> {
+        Ok(start_part(mesh, start, goal)?.2)
+    }
+
     /// The shortest route from `start` to `goal`, or to the reachable point nearest `goal`
     /// when `goal` cannot be reached.
     pub fn find_route(&self, start: Point, goal: Point) -> Result<MeshRoute, SearchError> {
-        for point in [start, goal] {
-            if point.x.unsigned_abs() >= LARGEST_COORDINATE as u64
-                || point.y.unsigned_abs() >= LARGEST_COORDINATE as u64
-            {
-                return Err(SearchError::OutOfRange(point));
-            }
-        }
-        let mut start_polygons = self.polygons_containing(start);
-        let Some(&first) = start_polygons.first() else {
-            return Err(SearchError::StartOutsideMesh(start));
-        };
-        let region = self.mesh.polygons()[first].region;
-        // A start exactly where two parts touch at a point stands in the first part only.
-        start_polygons.retain(|&p| self.mesh.polygons()[p].region == region);
-        let reachable = self
-            .polygons_containing(goal)
-            .iter()
-            .any(|&p| self.mesh.polygons()[p].region == region);
+        let (start_polygons, region, reachable) = start_part(self.mesh, start, goal)?;
         let end = if reachable {
             goal
         } else {
@@ -362,6 +359,35 @@ impl<'a> MeshSearch<'a> {
             nodes: search.nodes.len(),
         })
     }
+}
+
+/// The polygons `start` stands in, the part of the region they belong to, and whether `goal`
+/// stands in that part too: where `find_route` begins, and all `reaches` asks. Refused for a
+/// point out of range or a start outside the mesh.
+fn start_part(
+    mesh: &NavMesh,
+    start: Point,
+    goal: Point,
+) -> Result<(Vec<usize>, usize, bool), SearchError> {
+    for point in [start, goal] {
+        if point.x.unsigned_abs() >= LARGEST_COORDINATE as u64
+            || point.y.unsigned_abs() >= LARGEST_COORDINATE as u64
+        {
+            return Err(SearchError::OutOfRange(point));
+        }
+    }
+    let mut start_polygons = mesh.polygons_containing(start);
+    let Some(&first) = start_polygons.first() else {
+        return Err(SearchError::StartOutsideMesh(start));
+    };
+    let region = mesh.polygons()[first].region;
+    // A start exactly where two parts touch at a point stands in the first part only.
+    start_polygons.retain(|&p| mesh.polygons()[p].region == region);
+    let reachable = mesh
+        .polygons_containing(goal)
+        .iter()
+        .any(|&p| mesh.polygons()[p].region == region);
+    Ok((start_polygons, region, reachable))
 }
 
 impl Search<'_, '_> {
