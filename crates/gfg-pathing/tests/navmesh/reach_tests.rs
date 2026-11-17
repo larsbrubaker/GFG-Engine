@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use super::{box_field, square, Lcg};
+use super::{box_field, g, square, Lcg};
 use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon};
 
 /// Two 20 m rooms 5 m apart, each with its own field of boxes.
@@ -37,10 +37,10 @@ fn reaches_answers_what_the_route_found_says_for_every_pair() {
         let start = Point::new(random.below(45_000), random.below(20_000));
         let goal = Point::new(random.below(45_000), random.below(20_000));
         let timer = Instant::now();
-        let asked = MeshSearch::reaches(&mesh, start, goal);
+        let asked = MeshSearch::reaches(&mesh, g(start), g(goal));
         asked_ms += timer.elapsed().as_secs_f64() * 1e3;
         let timer = Instant::now();
-        let found = search.find_route(start, goal);
+        let found = search.find_route(g(start), g(goal));
         searched_ms += timer.elapsed().as_secs_f64() * 1e3;
         match (&asked, &found) {
             (Ok(answer), Ok(route)) => {

@@ -14,12 +14,17 @@
 //! same canonical form (`NavMesh::from_convex_polygons`), and when some tiles change, patches the
 //! mesh it has to the one that form gives (`patch`), so a rebuild pays only round the change.
 //!
+//! Walk surfaces that lie over one another in plan are sheets (`sheets`): every polygon carries
+//! its sheet, a corner is a sheet and a plan point, and sheets meet only along seams the caller
+//! states (`NavMesh::from_sheets`). A mesh built from a region or kept in tiles is one plan, every
+//! polygon on the ground sheet.
+//!
 //! Disconnected parts of the region (islands, or rooms with no way between them) are numbered
 //! as regions, so a search can tell at once that no route joins two points. Parts are joined
 //! only across shared edges: two parts that meet at a single point, where obstacles touch, are
 //! separate, as no body passes through a point (`nav_search` keeps to the same rule).
 //!
-//! The mesh answers where a walker stands with no search: which polygons hold a point
+//! The mesh answers where a walker stands with no search: which polygons of a sheet hold a point
 //! (`polygons_containing`, exact, testing only the polygons of the point's cell of a grid,
 //! `locate`) and the point of the mesh, or of one region, nearest another (`nearest_point`,
 //! `nearest_point_in_region`), so a holder can test standing and put a walker back on the mesh
@@ -45,6 +50,9 @@ use crate::point::{Point, Polygon};
 
 mod locate;
 mod patch;
+mod sheets;
+
+pub use sheets::{MeshInputError, Seam, Sheet};
 
 use locate::PointIndex;
 
@@ -56,6 +64,8 @@ pub struct NavPolygon {
     /// Across the edge from corner `i` to corner `i + 1`: the neighbouring polygon, or None
     /// where the edge lies on the region's outline.
     pub neighbours: Vec<Option<usize>>,
+    /// The walk surface it lies on ([`Sheet::GROUND`] for a mesh of one plan).
+    pub sheet: Sheet,
     /// Which connected part of the region this polygon belongs to (see [`NavMesh::region_count`]).
     pub region: usize,
 }
@@ -159,56 +169,18 @@ impl NavMesh {
         Ok(NavMesh::merged_points(&triangulate_region(region)?))
     }
 
-    /// The mesh of convex polygons, each counter-clockwise, that share whole edges where they
-    /// meet: each put to start at its lowest corner, the list sorted, the corners numbered in
-    /// sorted order and each polygon told its neighbours and its region. The same polygons in
-    /// any order give the same mesh.
+    /// The mesh of convex polygons on the ground sheet, each counter-clockwise, that share whole
+    /// edges where they meet: each put to start at its lowest corner, the list sorted, the corners
+    /// numbered in sorted order and each polygon told its neighbours and its region. The same
+    /// polygons in any order give the same mesh.
     pub(crate) fn from_convex_polygons(polygons: Vec<Polygon>) -> NavMesh {
-        let mut vertices: Vec<Point> = polygons.iter().flatten().copied().collect();
-        vertices.sort();
-        vertices.dedup();
-        let index = |p: &Point| vertices.binary_search(p).unwrap_or_default();
-        let mut polygons: Vec<Vec<usize>> = polygons
-            .iter()
-            .map(|polygon| lowest_first(polygon.iter().map(index).collect()))
-            .collect();
-        polygons.sort();
-
-        let mut owner = BTreeMap::new();
-        for (index, corners) in polygons.iter().enumerate() {
-            for i in 0..corners.len() {
-                owner.insert((corners[i], corners[(i + 1) % corners.len()]), index);
-            }
-        }
-        let mut nav_polygons: Vec<NavPolygon> = polygons
-            .into_iter()
-            .map(|corners| {
-                let neighbours = (0..corners.len())
-                    .map(|i| {
-                        owner
-                            .get(&(corners[(i + 1) % corners.len()], corners[i]))
-                            .copied()
-                    })
-                    .collect();
-                NavPolygon {
-                    corners,
-                    neighbours,
-                    region: usize::MAX,
-                }
-            })
-            .collect();
-
-        let region_count = number_regions(&mut nav_polygons);
-        NavMesh {
-            search: OnceLock::new(),
-            locate: OnceLock::new(),
-            vertices,
-            polygons: nav_polygons,
-            region_count,
-        }
+        let on_ground = polygons.into_iter().map(|p| (Sheet::GROUND, p)).collect();
+        // With no seams nothing can be refused.
+        sheets::assemble(on_ground, &[]).unwrap_or_default()
     }
 
-    /// Every polygon corner, sorted by position.
+    /// Every polygon corner, sorted by sheet, then by position: a plan point appears once for
+    /// each sheet with a corner there.
     pub fn vertices(&self) -> &[Point] {
         &self.vertices
     }
@@ -241,47 +213,52 @@ impl NavMesh {
         (0..n).all(|i| cross(self.corner(polygon, i), self.corner(polygon, i + 1), point) >= 0)
     }
 
-    /// Every polygon `point` is inside or on the edge of, in order. Empty when it is off the
-    /// mesh: where no walker of the mesh's size stands.
+    /// Every polygon of `sheet` that `point` is inside or on the edge of, in order. Empty when
+    /// it is off that sheet's part of the mesh: where no walker of the mesh's size stands on it.
     /// Only the polygons whose grid cell the point is in are tested (`locate`), which gives the
     /// answer testing every polygon gives.
-    pub fn polygons_containing(&self, point: Point) -> Vec<usize> {
+    pub fn polygons_containing(&self, point: Point, sheet: Sheet) -> Vec<usize> {
         self.locate
             .get_or_init(|| PointIndex::new(self))
             .candidates(point)
             .iter()
             .copied()
-            .filter(|&p| self.contains(p, point))
+            .filter(|&p| self.polygons[p].sheet == sheet && self.contains(p, point))
             .collect()
     }
 
-    /// The point of `region`'s polygons nearest `target`, on whole numbers: `target` itself
-    /// when it is inside, else the nearest point of an edge rounded to a whole-number point
-    /// that is inside (or the edge's nearer end when no rounding is). Ties go to the lower
-    /// point.
-    pub fn nearest_point_in_region(&self, region: usize, target: Point) -> Option<Point> {
+    /// The point of `region`'s polygons nearest `target` in plan, with the sheet it lies on, on
+    /// whole numbers: `target` itself when it is inside a polygon of its sheet, else the nearest
+    /// point of an edge rounded to a whole-number point that is inside (or the edge's nearer end
+    /// when no rounding is). Ties go to `target`'s own sheet, then to the lower point, then to the
+    /// lower sheet.
+    pub fn nearest_point_in_region(
+        &self,
+        region: usize,
+        target: (Point, Sheet),
+    ) -> Option<(Point, Sheet)> {
         self.nearest_point_among(|polygon| polygon.region == region, target)
     }
 
     /// The point of the whole mesh nearest `target`, whatever its region, found as
     /// [`NavMesh::nearest_point_in_region`] finds one: where a walker pushed off the mesh is put
     /// back on it. None when the mesh is empty.
-    pub fn nearest_point(&self, target: Point) -> Option<Point> {
+    pub fn nearest_point(&self, target: (Point, Sheet)) -> Option<(Point, Sheet)> {
         self.nearest_point_among(|_| true, target)
     }
 
     fn nearest_point_among(
         &self,
         keep: impl Fn(&NavPolygon) -> bool,
-        target: Point,
-    ) -> Option<Point> {
-        let mut best: Option<(i128, Point)> = None;
-        let mut offer = |candidate: Point| {
+        (target, sheet): (Point, Sheet),
+    ) -> Option<(Point, Sheet)> {
+        let mut best: Option<(i128, bool, Point, Sheet)> = None;
+        let mut offer = |candidate: Point, on: Sheet| {
             let (dx, dy) = (
                 candidate.x as i128 - target.x as i128,
                 candidate.y as i128 - target.y as i128,
             );
-            let key = (dx * dx + dy * dy, candidate);
+            let key = (dx * dx + dy * dy, on != sheet, candidate, on);
             if best.is_none_or(|b| key < b) {
                 best = Some(key);
             }
@@ -290,12 +267,17 @@ impl NavMesh {
             if !keep(polygon) {
                 continue;
             }
+            let on = polygon.sheet;
             if self.contains(index, target) {
-                return Some(target);
+                if on == sheet {
+                    return Some((target, sheet));
+                }
+                offer(target, on);
+                continue;
             }
             for i in 0..polygon.corners.len() {
                 let (a, b) = (self.corner(index, i), self.corner(index, i + 1));
-                offer(a);
+                offer(a, on);
                 // Coordinates below 2^31 (`nav_triangulate::LARGEST_COORDINATE`) keep these in 128 bits.
                 let (ex, ey) = (b.x as i128 - a.x as i128, b.y as i128 - a.y as i128);
                 let length2 = ex * ex + ey * ey;
@@ -311,12 +293,12 @@ impl NavMesh {
                 for (x, y) in [(fx, fy), (fx + 1, fy), (fx, fy + 1), (fx + 1, fy + 1)] {
                     let candidate = Point::new(x as i64, y as i64);
                     if self.contains(index, candidate) {
-                        offer(candidate);
+                        offer(candidate, on);
                     }
                 }
             }
         }
-        best.map(|(_, point)| point)
+        best.map(|(_, _, point, on)| (point, on))
     }
 }
 

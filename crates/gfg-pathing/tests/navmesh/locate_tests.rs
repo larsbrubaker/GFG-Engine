@@ -4,7 +4,7 @@
 // rebuild re-cuts some of its tiles.
 
 use super::{box_field, square, Lcg};
-use xrpg_pathing::{NavMesh, Point, Polygon, Solid, TiledNavMesh};
+use xrpg_pathing::{NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
 
 /// The polygons holding `point`, found by testing every one in order.
 fn every_polygon_holding(mesh: &NavMesh, point: Point) -> Vec<usize> {
@@ -35,7 +35,7 @@ fn agrees_everywhere(mesh: &NavMesh, size: i64, seed: u64) -> (usize, usize) {
     }
     let (mut shared, mut off) = (0, 0);
     for point in points {
-        let found = mesh.polygons_containing(point);
+        let found = mesh.polygons_containing(point, Sheet::GROUND);
         assert_eq!(found, every_polygon_holding(mesh, point), "{point:?}");
         shared += usize::from(found.len() >= 2);
         off += usize::from(found.is_empty());
@@ -60,7 +60,7 @@ fn the_grid_finds_the_polygons_every_polygon_tested_in_order_finds() {
     agrees_everywhere(&copy, size, 43);
     // An empty mesh holds no point.
     assert!(NavMesh::default()
-        .polygons_containing(Point::new(0, 0))
+        .polygons_containing(Point::new(0, 0), Sheet::GROUND)
         .is_empty());
 }
 

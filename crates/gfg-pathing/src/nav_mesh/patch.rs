@@ -2,6 +2,7 @@
 //! `NavMesh::from_convex_polygons` gives for the polygons it holds then: the same vertices, ids,
 //! order, neighbours and regions. What a mesh kept in tiles (`nav_tiles`) does when a few tiles
 //! change, so a rebuild costs a pass over flat lists rather than numbering the whole mesh afresh.
+//! A mesh kept in tiles is one plan, so every polygon it patches in lies on the ground sheet.
 //!
 //! The polygons replaced are every polygon lying within one of the given squares (a tile's square:
 //! a polygon of positive area lies in exactly one). The rest are kept, and the canonical form
@@ -16,7 +17,7 @@
 
 use std::sync::OnceLock;
 
-use super::{lowest_first, number_regions, NavMesh, NavPolygon};
+use super::{lowest_first, number_regions, NavMesh, NavPolygon, Sheet};
 use crate::point::{Point, Polygon, Rect};
 
 /// Whether `inner` lies within `outer`, edges included.
@@ -146,6 +147,7 @@ impl NavMesh {
                     polygons.push(NavPolygon {
                         neighbours: vec![None; corners.len()],
                         corners,
+                        sheet: Sheet::GROUND,
                         region: usize::MAX,
                     });
                     is_new.push(true);
@@ -159,6 +161,7 @@ impl NavMesh {
             polygons.push(NavPolygon {
                 neighbours: vec![None; corners.len()],
                 corners,
+                sheet: Sheet::GROUND,
                 region: usize::MAX,
             });
             is_new.push(true);

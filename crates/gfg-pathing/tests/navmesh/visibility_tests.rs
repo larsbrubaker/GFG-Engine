@@ -10,8 +10,8 @@
 // there (the triangles meeting point to point); other such levels are left to `turning_tests`.
 
 use super::turning_tests::bowtie_field;
-use super::{p, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Solid, TiledNavMesh};
+use super::{g, p, square, Lcg};
+use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
 
 fn orient(a: Point, b: Point, c: Point) -> i128 {
     (b.x - a.x) as i128 * (c.y - a.y) as i128 - (b.y - a.y) as i128 * (c.x - a.x) as i128
@@ -156,7 +156,9 @@ fn places(mesh: &NavMesh, count: usize) -> Vec<Point> {
     all.sort_by_key(|q| (q.x, q.y));
     all.dedup();
     let pinches = Visibility::new(mesh).pinches;
-    all.retain(|&q| !mesh.polygons_containing(q).is_empty() && !pinches.contains(&q));
+    all.retain(|&q| {
+        !mesh.polygons_containing(q, Sheet::GROUND).is_empty() && !pinches.contains(&q)
+    });
     let step = (all.len() / count).max(1);
     all.into_iter().step_by(step).take(count).collect()
 }
@@ -172,7 +174,7 @@ fn compare(mesh: &NavMesh, count: usize, seed: u64, also: &[(Point, Point)]) {
     let (lo, hi) = (at[0].x, at[at.len() - 1].x);
     while at.len() < count * 2 {
         let q = p(lo + random.below(hi - lo), lo + random.below(hi - lo));
-        if !mesh.polygons_containing(q).is_empty() && !graph.pinches.contains(&q) {
+        if !mesh.polygons_containing(q, Sheet::GROUND).is_empty() && !graph.pinches.contains(&q) {
             at.push(q);
         }
     }
@@ -182,7 +184,7 @@ fn compare(mesh: &NavMesh, count: usize, seed: u64, also: &[(Point, Point)]) {
         .collect();
     pairs.extend_from_slice(also);
     for (start, goal) in pairs {
-        let route = search.find_route(start, goal).unwrap();
+        let route = search.find_route(g(start), g(goal)).unwrap();
         let Some(shortest) = graph.shortest(start, goal) else {
             assert!(
                 !route.goal_reached,

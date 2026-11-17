@@ -4,8 +4,10 @@
 // tiles it cuts and takes an undone change's earlier cut back, and is still the full build, polygon
 // for polygon; a route on the tiled mesh is as short as on the untiled one, to the millimetre.
 
-use super::{box_field, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Rebuilt, Rect, Solid, TiledNavMesh};
+use super::{box_field, g, square, Lcg};
+use xrpg_pathing::{
+    MeshSearch, NavMesh, Point, Polygon, Rebuilt, Rect, Sheet, Solid, TiledNavMesh,
+};
 
 const SIZE: i64 = 40_000;
 const TILE: i64 = 8_000;
@@ -104,15 +106,25 @@ fn a_route_on_the_tiled_mesh_is_as_short_as_on_the_untiled_one() {
     while asked < 150 {
         let pick = |lcg: &mut Lcg| Point::new(lcg.below(SIZE), lcg.below(SIZE));
         let (from, to) = (pick(&mut lcg), pick(&mut lcg));
-        let (Some(start), Some(_)) = (whole.nearest_point(from), tiled.mesh().nearest_point(from))
-        else {
+        let (Some((start, _)), Some(_)) = (
+            whole.nearest_point(g(from)),
+            tiled.mesh().nearest_point(g(from)),
+        ) else {
             continue;
         };
-        if tiled.mesh().polygons_containing(start).is_empty() {
+        if tiled
+            .mesh()
+            .polygons_containing(start, Sheet::GROUND)
+            .is_empty()
+        {
             continue;
         }
-        let a = whole_search.find_route(start, to).expect("untiled route");
-        let b = tiled_search.find_route(start, to).expect("tiled route");
+        let a = whole_search
+            .find_route(g(start), g(to))
+            .expect("untiled route");
+        let b = tiled_search
+            .find_route(g(start), g(to))
+            .expect("tiled route");
         assert_eq!(a.goal_reached, b.goal_reached, "{start:?} to {to:?}");
         if a.goal_reached {
             assert!(

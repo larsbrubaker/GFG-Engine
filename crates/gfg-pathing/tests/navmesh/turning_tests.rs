@@ -4,8 +4,8 @@
 // touch at their corners, every route is as long, by far fewer nodes, and the same each time; the
 // search setup a mesh keeps from its first search changes neither the mesh nor its routes.
 
-use super::{box_field, p, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Solid, TiledNavMesh};
+use super::{box_field, g, p, square, Lcg};
+use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
 
 /// Triangles at every angle, one in each cell of a grid, some cells left empty.
 fn triangle_field(seed: u64, size: i64, cells: i64) -> Vec<Polygon> {
@@ -61,11 +61,13 @@ fn compare(size: i64, field: &[Polygon], queries: usize, seed: u64) -> (usize, u
         attempts += 1;
         let start = Point::new(random.below(size), random.below(size));
         let goal = Point::new(random.below(size), random.below(size));
-        if search.polygons_containing(start).is_empty() {
+        if search.polygons_containing(start, Sheet::GROUND).is_empty() {
             continue;
         }
-        let route = search.find_route(start, goal).unwrap();
-        let every = search.find_route_rooting_everywhere(start, goal).unwrap();
+        let route = search.find_route(g(start), g(goal)).unwrap();
+        let every = search
+            .find_route_rooting_everywhere(g(start), g(goal))
+            .unwrap();
         assert_eq!(route.goal_reached, every.goal_reached);
         assert!(
             (route.length - every.length).abs() <= 1e-9 * every.length.max(1.0),
@@ -76,7 +78,7 @@ fn compare(size: i64, field: &[Polygon], queries: usize, seed: u64) -> (usize, u
             every.points
         );
         assert_eq!(
-            search.find_route(start, goal).unwrap(),
+            search.find_route(g(start), g(goal)).unwrap(),
             route,
             "the same twice"
         );
@@ -129,7 +131,7 @@ fn a_route_looks_past_a_corner_where_a_polygon_runs_straight_on() {
     let mesh = NavMesh::build(&[square(0, 0, 80_000, 80_000)], &bowtie_field(), 0).unwrap();
     let search = MeshSearch::new(&mesh);
     let (start, goal) = (p(76_000, 16_000), p(73_828, 1_420));
-    let route = search.find_route(start, goal).unwrap();
+    let route = search.find_route(g(start), g(goal)).unwrap();
     // Down to the triangle's corner, then straight to the goal.
     let shortest = 12_000.0 + (2_172f64 * 2_172.0 + 2_580.0 * 2_580.0).sqrt();
     assert!(
@@ -164,12 +166,14 @@ fn on_boxes_in_tiles_every_route_is_as_short_as_rooting_everywhere() {
             p(random.below(size), random.below(size)),
             p(random.below(size), random.below(size)),
         );
-        if search.polygons_containing(start).is_empty() {
+        if search.polygons_containing(start, Sheet::GROUND).is_empty() {
             continue;
         }
         let (route, every) = (
-            search.find_route(start, goal).unwrap(),
-            search.find_route_rooting_everywhere(start, goal).unwrap(),
+            search.find_route(g(start), g(goal)).unwrap(),
+            search
+                .find_route_rooting_everywhere(g(start), g(goal))
+                .unwrap(),
         );
         assert!(
             (route.length - every.length).abs() <= 1e-9 * every.length.max(1.0),
@@ -194,7 +198,9 @@ fn a_searched_mesh_equals_an_unsearched_one_and_its_copies_route_the_same() {
     };
     let (searched, fresh) = (build(), build());
     let (start, goal) = (p(1_000, 1_000), p(99_000, 98_000));
-    let route = MeshSearch::new(&searched).find_route(start, goal).unwrap();
+    let route = MeshSearch::new(&searched)
+        .find_route(g(start), g(goal))
+        .unwrap();
     // The setup the search made and the mesh keeps is no part of what the mesh is.
     assert_eq!(searched, fresh);
     assert_eq!(format!("{searched:?}"), format!("{fresh:?}"));
@@ -205,12 +211,17 @@ fn a_searched_mesh_equals_an_unsearched_one_and_its_copies_route_the_same() {
             p(random.below(100_000), random.below(100_000)),
             p(random.below(100_000), random.below(100_000)),
         );
-        let first = MeshSearch::new(&fresh).find_route(start, goal);
-        assert_eq!(MeshSearch::new(&searched).find_route(start, goal), first);
-        assert_eq!(MeshSearch::new(&copy).find_route(start, goal), first);
+        let first = MeshSearch::new(&fresh).find_route(g(start), g(goal));
+        assert_eq!(
+            MeshSearch::new(&searched).find_route(g(start), g(goal)),
+            first
+        );
+        assert_eq!(MeshSearch::new(&copy).find_route(g(start), g(goal)), first);
     }
     assert_eq!(
-        MeshSearch::new(&fresh).find_route(start, goal).unwrap(),
+        MeshSearch::new(&fresh)
+            .find_route(g(start), g(goal))
+            .unwrap(),
         route
     );
 }

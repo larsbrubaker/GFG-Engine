@@ -25,11 +25,13 @@
 //!   points.
 //! - `nav_triangulate`: that region cut into triangles, constrained Delaunay with exact tests.
 //! - `nav_mesh`: the triangles merged into convex polygons that know their neighbours, and the
-//!   region's separate parts. Start there for the mesh.
+//!   region's separate parts; polygons on sheets that lie over one another, joined along seams.
+//!   Start there for the mesh.
 //! - `nav_tiles`: the mesh kept in square tiles that meet edge to edge, so a change rebuilds
 //!   only the tiles it reaches and gives the mesh a full build does.
 //! - `nav_search`: the truly shortest route across the mesh (after Polyanya), or to the
-//!   reachable point nearest a goal that cannot be reached.
+//!   reachable point nearest a goal that cannot be reached, from a point on one sheet to a point
+//!   on another, each route point with its sheet.
 //! - `nav_turn`: the corners where that route can turn, and which way it can go on from them.
 //!
 //! What was left behind, and why: the original's quadtrees and k-d tree only sped up the path
@@ -69,7 +71,7 @@ pub mod polygons;
 pub mod segments;
 pub mod winding;
 
-pub use nav_mesh::{NavMesh, NavPolygon};
+pub use nav_mesh::{MeshInputError, NavMesh, NavPolygon, Seam, Sheet};
 pub use nav_region::Solid;
 pub use nav_search::{MeshRoute, MeshSearch, SearchError};
 pub use nav_tiles::{Rebuilt, TiledNavMesh};

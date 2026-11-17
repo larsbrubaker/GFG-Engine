@@ -13,6 +13,8 @@ mod outline_tests;
 mod reach_tests;
 #[path = "navmesh/search_tests.rs"]
 mod search_tests;
+#[path = "navmesh/sheets_tests.rs"]
+mod sheets_tests;
 #[path = "navmesh/tiles_tests.rs"]
 mod tiles_tests;
 #[path = "navmesh/turning_tests.rs"]
@@ -20,10 +22,20 @@ mod turning_tests;
 #[path = "navmesh/visibility_tests.rs"]
 mod visibility_tests;
 
-use xrpg_pathing::{NavMesh, Point, Polygon};
+use xrpg_pathing::{MeshRoute, NavMesh, Point, Polygon, Sheet};
 
 pub fn p(x: i64, y: i64) -> Point {
     Point::new(x, y)
+}
+
+/// A point on the ground sheet, where every mesh of one plan lies.
+pub fn g(point: Point) -> (Point, Sheet) {
+    (point, Sheet::GROUND)
+}
+
+/// A route's points in plan, its sheets left out.
+pub fn plan(route: &MeshRoute) -> Vec<Point> {
+    route.points.iter().map(|&(point, _)| point).collect()
 }
 
 pub fn square(min_x: i64, min_y: i64, max_x: i64, max_y: i64) -> Polygon {

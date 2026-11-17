@@ -3,8 +3,8 @@
 
 use std::time::Instant;
 
-use super::{box_field, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, PathFinder, Point, Polygon, Rect};
+use super::{box_field, g, square, Lcg};
+use xrpg_pathing::{MeshSearch, NavMesh, PathFinder, Point, Polygon, Rect, Sheet};
 
 fn route_length(start: Point, end: Point, route: &[Point]) -> f64 {
     let mut points = vec![start];
@@ -45,13 +45,13 @@ fn compare(size: i64, field: &[Polygon], queries: usize, seed: u64) -> usize {
         attempts += 1;
         let start = Point::new(random.below(size), random.below(size));
         let goal = Point::new(random.below(size), random.below(size));
-        if search.polygons_containing(start).is_empty()
-            || search.polygons_containing(goal).is_empty()
+        if search.polygons_containing(start, Sheet::GROUND).is_empty()
+            || search.polygons_containing(goal, Sheet::GROUND).is_empty()
         {
             continue;
         }
         let timer = Instant::now();
-        let route = search.find_route(start, goal).unwrap();
+        let route = search.find_route(g(start), g(goal)).unwrap();
         mesh_times.push(timer.elapsed().as_secs_f64() * 1e3);
         nodes.push(route.nodes as f64);
         finder.forget_requests();

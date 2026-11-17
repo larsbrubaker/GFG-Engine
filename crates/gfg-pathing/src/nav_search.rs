@@ -45,6 +45,15 @@
 //! product in 128 bits. Points are located by the mesh's grid of its polygons
 //! (`NavMesh::polygons_containing`), which answers as walking every polygon in order would.
 //!
+//! Sheets (`nav_mesh`'s, walk surfaces over one another in plan) change nothing in the search
+//! itself: it moves across a seam as across any shared edge, a fan joins the polygons round one
+//! plan point across seams as well, and whether a fan's corner is on the outline is the fan's.
+//! Distances and the heuristic are in plan, still a lower bound where sheets overlap, and a route's
+//! length is its plan length. The start and goal are each a point on a sheet: the start looks out
+//! from its sheet's polygons, and the goal ends a route only in a polygon of its own sheet. Each
+//! node remembers the node it was made from, so the polygons a leg passed through, and the seams
+//! it crossed, are read back once the route is found (`legs`).
+//!
 //! The fans and turns a search needs (`SearchSetup`) are worked out from the mesh alone and kept
 //! by the mesh, made on its first search (`NavMesh::search_setup`): the first route after a mesh
 //! is built or re-cut pays for them, later ones do not, and since they depend on nothing but the
@@ -53,17 +62,24 @@
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-use crate::nav_mesh::{cross, NavMesh};
+use crate::nav_mesh::{cross, NavMesh, Sheet};
 use crate::nav_triangulate::LARGEST_COORDINATE;
 use crate::nav_turn::{fan_turns, Turn};
 use crate::point::Point;
 
+mod legs;
+
 /// A route across the mesh.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshRoute {
-    /// The start, each corner the route bends at, and its end.
-    pub points: Vec<Point>,
-    /// Its length in units.
+    /// The start, each corner the route bends at, and its end, each with the sheet it stands
+    /// on; where a leg crosses a seam, the point where it crosses (the whole-number point nearest
+    /// it) with the sheet it goes on onto. Each stretch lies on the sheet of its first point, so
+    /// a route that changes sheet at a bend on a seam's end lists that point twice, once for each
+    /// sheet.
+    pub points: Vec<(Point, Sheet)>,
+    /// Its length in plan, in units: the length of the line through its bends, as on one plan
+    /// (the points added at seams lie on it, to within the rounding to whole numbers).
     pub length: f64,
     /// Whether it ends at the goal asked for; when not, it ends at the reachable point nearest
     /// the goal.
@@ -157,14 +173,17 @@ enum NodeKind {
         left: Point,
         right: Point,
     },
-    /// The route reaches the goal from `root`.
-    Goal,
+    /// The route reaches the goal from `root`, seen in `polygon`.
+    Goal { polygon: usize },
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Node {
     root: usize,
     kind: NodeKind,
+    /// The node whose expansion made this one (None for those the start's made): the polygons a
+    /// leg passed through are read back along it (`legs`).
+    from: Option<usize>,
 }
 
 /// One root a route can bend at: its point, how far the route to it is, which root it came
@@ -173,10 +192,14 @@ struct Node {
 #[derive(Clone, Copy, Debug)]
 struct RootRecord {
     point: Point,
+    /// The sheet of the polygon it was found in (the start's own sheet for the start).
+    sheet: Sheet,
     g: f64,
     parent: Option<usize>,
     fan: Option<usize>,
     view: Option<(Point, Point)>,
+    /// The polygon it was found in and the node whose expansion found it (None for the start).
+    found: Option<(usize, Option<usize>)>,
 }
 
 struct Open {
@@ -223,7 +246,7 @@ pub(crate) struct SearchSetup {
     fans: Vec<Vec<usize>>,
     /// For each polygon, the fan each of its corners belongs to.
     fan_of: Vec<Vec<usize>>,
-    /// For each vertex, whether it lies on the region's outline, where a route may bend.
+    /// For each fan, whether its corner lies on the region's outline, where a route may bend.
     is_corner: Vec<bool>,
     /// For each fan, where a route can bend round its corner: the corner and the outline's two
     /// neighbouring vertices, the one after it and the one before it, when the walkable side
@@ -242,6 +265,9 @@ fn find_set(parent: &mut [usize], mut x: usize) -> usize {
 struct Search<'s, 'a> {
     search: &'s MeshSearch<'a>,
     goal: Point,
+    goal_sheet: Sheet,
+    /// The node being expanded, which every node pushed now is made from.
+    expanding: Option<usize>,
     roots: Vec<RootRecord>,
     nodes: Vec<Node>,
     open: BinaryHeap<Open>,
@@ -255,10 +281,8 @@ struct Search<'s, 'a> {
 impl SearchSetup {
     /// What a search across `mesh` needs: its fans and the corners a route can turn at.
     pub(crate) fn new(mesh: &NavMesh) -> SearchSetup {
-        let count = mesh.vertices().len();
-        let mut is_corner = vec![false; count];
-        // One slot per corner of each polygon; slots for the same vertex on either side of an
-        // edge the polygons share are joined into one fan.
+        // One slot per corner of each polygon; slots for the same plan point on either side of
+        // an edge the polygons share (on one sheet or across a seam) are joined into one fan.
         let mut first_slot = Vec::with_capacity(mesh.polygons().len());
         let mut slots = 0;
         for polygon in mesh.polygons() {
@@ -266,17 +290,20 @@ impl SearchSetup {
             slots += polygon.corners.len();
         }
         let mut parent: Vec<usize> = (0..slots).collect();
+        let mut on_outline = vec![false; slots];
+        let vertices = mesh.vertices();
         for (index, polygon) in mesh.polygons().iter().enumerate() {
             let n = polygon.corners.len();
             for i in 0..n {
                 let Some(other) = polygon.neighbours[i] else {
-                    is_corner[polygon.corners[i]] = true;
-                    is_corner[polygon.corners[(i + 1) % n]] = true;
+                    on_outline[first_slot[index] + i] = true;
+                    on_outline[first_slot[index] + (i + 1) % n] = true;
                     continue;
                 };
                 let theirs = &mesh.polygons()[other].corners;
                 for k in [i, (i + 1) % n] {
-                    if let Some(j) = theirs.iter().position(|&c| c == polygon.corners[k]) {
+                    let at = vertices[polygon.corners[k]];
+                    if let Some(j) = theirs.iter().position(|&c| vertices[c] == at) {
                         let (a, b) = (
                             find_set(&mut parent, first_slot[index] + k),
                             find_set(&mut parent, first_slot[other] + j),
@@ -288,6 +315,7 @@ impl SearchSetup {
         }
         let mut fan_of_set = vec![usize::MAX; slots];
         let mut fans: Vec<Vec<usize>> = Vec::new();
+        let mut is_corner: Vec<bool> = Vec::new();
         let mut fan_of = Vec::with_capacity(mesh.polygons().len());
         for (index, polygon) in mesh.polygons().iter().enumerate() {
             let mut corners = Vec::with_capacity(polygon.corners.len());
@@ -296,7 +324,9 @@ impl SearchSetup {
                 if fan_of_set[set] == usize::MAX {
                     fan_of_set[set] = fans.len();
                     fans.push(Vec::new());
+                    is_corner.push(false);
                 }
+                is_corner[fan_of_set[set]] |= on_outline[first_slot[index] + k];
                 fans[fan_of_set[set]].push(index);
                 corners.push(fan_of_set[set]);
             }
@@ -385,13 +415,18 @@ impl<'a> MeshSearch<'a> {
         self.mesh.contains(polygon, point)
     }
 
-    /// Every polygon `point` is inside or on the edge of, in order ([`NavMesh::polygons_containing`]).
-    pub fn polygons_containing(&self, point: Point) -> Vec<usize> {
-        self.mesh.polygons_containing(point)
+    /// Every polygon of `sheet` that `point` is inside or on the edge of, in order
+    /// ([`NavMesh::polygons_containing`]).
+    pub fn polygons_containing(&self, point: Point, sheet: Sheet) -> Vec<usize> {
+        self.mesh.polygons_containing(point, sheet)
     }
 
     /// The point of `region`'s polygons nearest `target` ([`NavMesh::nearest_point_in_region`]).
-    pub fn nearest_point_in_region(&self, region: usize, target: Point) -> Option<Point> {
+    pub fn nearest_point_in_region(
+        &self,
+        region: usize,
+        target: (Point, Sheet),
+    ) -> Option<(Point, Sheet)> {
         self.mesh.nearest_point_in_region(region, target)
     }
 
@@ -402,13 +437,21 @@ impl<'a> MeshSearch<'a> {
     /// holds (`SearchError::NoRoute`), this says the goal can be reached. What asks only whether
     /// a place can be reached (the level checks) asks this: a search across a large mesh makes
     /// many thousands of nodes.
-    pub fn reaches(mesh: &NavMesh, start: Point, goal: Point) -> Result<bool, SearchError> {
+    pub fn reaches(
+        mesh: &NavMesh,
+        start: (Point, Sheet),
+        goal: (Point, Sheet),
+    ) -> Result<bool, SearchError> {
         Ok(start_part(mesh, start, goal)?.2)
     }
 
-    /// The shortest route from `start` to `goal`, or to the reachable point nearest `goal`
-    /// when `goal` cannot be reached.
-    pub fn find_route(&self, start: Point, goal: Point) -> Result<MeshRoute, SearchError> {
+    /// The shortest route in plan from `start` to `goal`, each a point on a sheet, or to the
+    /// reachable point nearest `goal` when `goal` cannot be reached.
+    pub fn find_route(
+        &self,
+        start: (Point, Sheet),
+        goal: (Point, Sheet),
+    ) -> Result<MeshRoute, SearchError> {
         self.route(start, goal, false)
     }
 
@@ -418,16 +461,16 @@ impl<'a> MeshSearch<'a> {
     #[doc(hidden)]
     pub fn find_route_rooting_everywhere(
         &self,
-        start: Point,
-        goal: Point,
+        start: (Point, Sheet),
+        goal: (Point, Sheet),
     ) -> Result<MeshRoute, SearchError> {
         self.route(start, goal, true)
     }
 
     fn route(
         &self,
-        start: Point,
-        goal: Point,
+        start: (Point, Sheet),
+        goal: (Point, Sheet),
         every_corner: bool,
     ) -> Result<MeshRoute, SearchError> {
         let (start_polygons, region, reachable) = start_part(self.mesh, start, goal)?;
@@ -438,13 +481,17 @@ impl<'a> MeshSearch<'a> {
         };
         let mut search = Search {
             search: self,
-            goal: end,
+            goal: end.0,
+            goal_sheet: end.1,
+            expanding: None,
             roots: vec![RootRecord {
-                point: start,
+                point: start.0,
+                sheet: start.1,
                 g: 0.0,
                 parent: None,
                 fan: None,
                 view: None,
+                found: None,
             }],
             nodes: Vec::new(),
             open: BinaryHeap::new(),
@@ -452,27 +499,12 @@ impl<'a> MeshSearch<'a> {
             best_at_fan: vec![f64::INFINITY; self.setup.fans.len()],
             every_corner,
         };
-        let mut route = search
+        let goal_node = search
             .run(&start_polygons)
-            .ok_or(SearchError::NoRoute(start, end))?;
-        route.dedup();
-        // A point the route passes straight through (a corner of the mesh on a straight
-        // outline, such as where a tile line cuts it) is not a bend: drop it, so a route is the
-        // same whatever cuts the mesh was built in.
-        let mut k = 1;
-        while k + 1 < route.len() {
-            let (a, b, c) = (route[k - 1], route[k], route[k + 1]);
-            let ahead = (b.x as i128 - a.x as i128) * (c.x as i128 - b.x as i128)
-                + (b.y as i128 - a.y as i128) * (c.y as i128 - b.y as i128);
-            if cross(a, b, c) == 0 && ahead > 0 {
-                route.remove(k);
-            } else {
-                k += 1;
-            }
-        }
-        let length = route.windows(2).map(|w| distance(w[0], w[1])).sum();
+            .ok_or(SearchError::NoRoute(start.0, end.0))?;
+        let (points, length) = search.route_points(goal_node);
         Ok(MeshRoute {
-            points: route,
+            points,
             length,
             goal_reached: reachable,
             nodes: search.nodes.len(),
@@ -486,33 +518,37 @@ impl<'a> MeshSearch<'a> {
 /// point out of range or a start outside the mesh.
 fn start_part(
     mesh: &NavMesh,
-    start: Point,
-    goal: Point,
+    start: (Point, Sheet),
+    goal: (Point, Sheet),
 ) -> Result<(Vec<usize>, usize, bool), SearchError> {
-    for point in [start, goal] {
+    for (point, _) in [start, goal] {
         if point.x.unsigned_abs() >= LARGEST_COORDINATE as u64
             || point.y.unsigned_abs() >= LARGEST_COORDINATE as u64
         {
             return Err(SearchError::OutOfRange(point));
         }
     }
-    let mut start_polygons = mesh.polygons_containing(start);
+    let mut start_polygons = mesh.polygons_containing(start.0, start.1);
     let Some(&first) = start_polygons.first() else {
-        return Err(SearchError::StartOutsideMesh(start));
+        return Err(SearchError::StartOutsideMesh(start.0));
     };
     let region = mesh.polygons()[first].region;
     // A start exactly where two parts touch at a point stands in the first part only.
     start_polygons.retain(|&p| mesh.polygons()[p].region == region);
     let reachable = mesh
-        .polygons_containing(goal)
+        .polygons_containing(goal.0, goal.1)
         .iter()
         .any(|&p| mesh.polygons()[p].region == region);
     Ok((start_polygons, region, reachable))
 }
 
 impl Search<'_, '_> {
-    fn push(&mut self, node: Node, f: f64) {
-        self.nodes.push(node);
+    fn push(&mut self, root: usize, kind: NodeKind, f: f64) {
+        self.nodes.push(Node {
+            root,
+            kind,
+            from: self.expanding,
+        });
         self.open.push(Open {
             f,
             sequence: self.sequence,
@@ -521,15 +557,13 @@ impl Search<'_, '_> {
         self.sequence += 1;
     }
 
-    fn push_goal(&mut self, root: usize) {
+    /// The goal, seen from `root` in `polygon`, when `polygon` lies on the goal's sheet.
+    fn push_goal(&mut self, root: usize, polygon: usize) {
+        if self.search.mesh.polygons()[polygon].sheet != self.goal_sheet {
+            return;
+        }
         let g = self.roots[root].g + distance(self.roots[root].point, self.goal);
-        self.push(
-            Node {
-                root,
-                kind: NodeKind::Goal,
-            },
-            g,
-        );
+        self.push(root, NodeKind::Goal { polygon }, g);
     }
 
     /// A new root at corner `corner` of `polygon`, reached from `parent`, when no route has
@@ -553,19 +587,15 @@ impl Search<'_, '_> {
         self.best_at_fan[fan] = g;
         self.roots.push(RootRecord {
             point,
+            sheet: self.search.mesh.polygons()[polygon].sheet,
             g,
             parent: Some(parent),
             fan: Some(fan),
             view,
+            found: Some((polygon, self.expanding)),
         });
         let root = self.roots.len() - 1;
-        self.push(
-            Node {
-                root,
-                kind: NodeKind::Root,
-            },
-            g + distance(point, self.goal),
-        );
+        self.push(root, NodeKind::Root, g + distance(point, self.goal));
     }
 
     fn stale(&self, root: usize) -> bool {
@@ -573,24 +603,18 @@ impl Search<'_, '_> {
         record.fan.is_some_and(|f| self.best_at_fan[f] < record.g)
     }
 
-    fn run(&mut self, start_polygons: &[usize]) -> Option<Vec<Point>> {
+    /// Searches from the start, standing in `start_polygons`: the goal node that ends the
+    /// shortest route, or None when none does.
+    fn run(&mut self, start_polygons: &[usize]) -> Option<usize> {
         self.expand_root(0, start_polygons);
         while let Some(open) = self.open.pop() {
             let node = self.nodes[open.node];
             if self.stale(node.root) {
                 continue;
             }
+            self.expanding = Some(open.node);
             match node.kind {
-                NodeKind::Goal => {
-                    let mut route = vec![self.goal];
-                    let mut root = Some(node.root);
-                    while let Some(r) = root {
-                        route.push(self.roots[r].point);
-                        root = self.roots[r].parent;
-                    }
-                    route.reverse();
-                    return Some(route);
-                }
+                NodeKind::Goal { .. } => return Some(open.node),
                 NodeKind::Root => {
                     // Only the fan the route arrived in (a walker cannot pass through the point
                     // where two obstacles touch), and only where the route turns round its
@@ -629,13 +653,13 @@ impl Search<'_, '_> {
         let point = self.roots[root].point;
         for &polygon in polygons {
             if self.search.contains(polygon, self.goal) {
-                self.push_goal(root);
+                self.push_goal(root, polygon);
             }
             let n = self.search.mesh.polygons()[polygon].corners.len();
             for i in 0..n {
                 let vertex = self.search.mesh.polygons()[polygon].corners[i];
-                if self.search.setup.is_corner[vertex]
-                    && self.search.mesh.vertices()[vertex] != point
+                let fan = self.search.setup.fan_of[polygon][i];
+                if self.search.setup.is_corner[fan] && self.search.mesh.vertices()[vertex] != point
                 {
                     self.push_root(root, polygon, i);
                 }
@@ -675,14 +699,12 @@ impl Search<'_, '_> {
         let f =
             self.roots[root].g + self.through_estimate(point, edge_left, edge_right, left, right);
         self.push(
-            Node {
-                root,
-                kind: NodeKind::Interval {
-                    polygon: beyond,
-                    edge,
-                    left,
-                    right,
-                },
+            root,
+            NodeKind::Interval {
+                polygon: beyond,
+                edge,
+                left,
+                right,
             },
             f,
         );
@@ -754,13 +776,14 @@ impl Search<'_, '_> {
             side < 0 || (side == 0 && !ahead(left, p))
         };
         if self.search.contains(polygon, self.goal) && in_view(self.goal) {
-            self.push_goal(root);
+            self.push_goal(root, polygon);
         }
         let n = self.search.mesh.polygons()[polygon].corners.len();
         for i in 0..n {
             let vertex = self.search.mesh.polygons()[polygon].corners[i];
             let at = self.search.mesh.vertices()[vertex];
-            if self.search.setup.is_corner[vertex] && at != point && in_view(at) {
+            let fan = self.search.setup.fan_of[polygon][i];
+            if self.search.setup.is_corner[fan] && at != point && in_view(at) {
                 self.push_root(root, polygon, i);
             }
         }

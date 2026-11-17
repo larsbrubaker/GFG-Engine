@@ -2,7 +2,7 @@
 // clockwise obstacles (solid whatever their winding, holes only where stated), turned props whose rounded outlines cross, narrow diagonal gaps, and
 // points far outside any level.
 
-use super::{mesh_twice_area, p, square, twice_area, Lcg};
+use super::{g, mesh_twice_area, p, plan, square, twice_area, Lcg};
 use xrpg_pathing::nav_region::walkable_region;
 use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, SearchError, Solid};
 
@@ -20,11 +20,11 @@ fn an_obstacle_sharing_the_rooms_wall_is_not_walkable() {
     let mesh = NavMesh::build(&room, &ledge, 0).unwrap();
     assert_eq!(mesh_twice_area(&mesh), 2 * (1_600 - 11));
     assert!(MeshSearch::new(&mesh)
-        .find_route(p(35, 35), p(35, 25))
+        .find_route(g(p(35, 35)), g(p(35, 25)))
         .unwrap()
         .points
         .iter()
-        .all(|q| q.x <= 29 || q.x == 35));
+        .all(|(q, _)| q.x <= 29 || q.x == 35));
 
     // The same region handed in directly: a hole sharing part of the outer loop's edge.
     let region = vec![
@@ -161,10 +161,10 @@ fn obstacles_touching_at_a_corner_leave_no_way_through_the_point() {
     let mesh = NavMesh::build(&room, &[square(10, 10, 20, 20), square(20, 20, 30, 30)], 0).unwrap();
     let search = MeshSearch::new(&mesh);
     for (start, goal) in [(p(12, 25), p(28, 15)), (p(12, 22), p(25, 18))] {
-        let route = search.find_route(start, goal).unwrap();
+        let route = search.find_route(g(start), g(goal)).unwrap();
         assert!(route.goal_reached);
         assert!(
-            !route.points.contains(&p(20, 20)),
+            !plan(&route).contains(&p(20, 20)),
             "through the touch: {route:?}"
         );
     }
@@ -173,15 +173,15 @@ fn obstacles_touching_at_a_corner_leave_no_way_through_the_point() {
     let mesh = NavMesh::build(&room, &[square(0, 10, 10, 12), square(10, 0, 12, 10)], 0).unwrap();
     assert_eq!(mesh.region_count(), 2);
     let route = MeshSearch::new(&mesh)
-        .find_route(p(5, 5), p(30, 30))
+        .find_route(g(p(5, 5)), g(p(30, 30)))
         .unwrap();
     assert!(!route.goal_reached);
     assert!(
-        route.points.iter().all(|q| q.x <= 10 && q.y <= 10),
+        plan(&route).iter().all(|q| q.x <= 10 && q.y <= 10),
         "{route:?}"
     );
     let route = MeshSearch::new(&mesh)
-        .find_route(p(30, 30), p(5, 5))
+        .find_route(g(p(30, 30)), g(p(5, 5)))
         .unwrap();
     assert!(!route.goal_reached);
 }
@@ -215,7 +215,7 @@ fn a_walker_fits_between_the_corners_of_two_turned_props_with_room_for_its_body(
     let mesh = NavMesh::build(&room, &props, 300).unwrap();
     assert_eq!(mesh.region_count(), 1);
     let route = MeshSearch::new(&mesh)
-        .find_route(p(5_350, 1_000), p(5_350, 9_000))
+        .find_route(g(p(5_350, 1_000)), g(p(5_350, 9_000)))
         .unwrap();
     assert!(route.goal_reached);
 }
@@ -226,11 +226,11 @@ fn a_start_or_goal_too_far_out_is_refused() {
     let search = MeshSearch::new(&mesh);
     let far = Point::new(i64::MIN, 5);
     assert_eq!(
-        search.find_route(far, p(5, 5)),
+        search.find_route(g(far), g(p(5, 5))),
         Err(SearchError::OutOfRange(far))
     );
     assert_eq!(
-        search.find_route(p(5, 5), far),
+        search.find_route(g(p(5, 5)), g(far)),
         Err(SearchError::OutOfRange(far))
     );
 }
