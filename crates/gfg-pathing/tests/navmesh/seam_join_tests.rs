@@ -5,7 +5,8 @@
 // of a seam's two sheets; a second seam over edges already joined joins nothing; and, seeded, a
 // tiled ground with a slanted deck cut out of it (a random obstacle crossing the lip, the lip
 // through a tile corner too) joined to the deck's own region along the whole overlap but for the
-// slivers at its ends, every corner within `SEAM_DRIFT` of the lip.
+// slivers at its ends, every corner within `SEAM_DRIFT` of the lip; a route from a point exactly
+// on the seam sets out across it.
 
 use super::{p, square, Lcg};
 use xrpg_pathing::nav_region::region_within;
@@ -205,4 +206,23 @@ fn seeded_slanted_lips_over_tiled_ground_are_joined_along_their_whole_overlap() 
     }
     assert!(worst < SEAM_DRIFT as f64, "{worst}");
     eprintln!("the farthest a joined corner lay from its lip: {worst:.3} units");
+}
+
+#[test]
+fn a_route_from_a_point_exactly_on_a_seam_sets_out_across_it() {
+    let (polygons, seam) = slanted();
+    let (mesh, _) = NavMesh::from_sheets_along(polygons, &[seam]).expect("a mesh");
+    // (2100, 702) is the deck's corner on the seam, put into the ground's edge there.
+    let on_seam = p(2100, 702);
+    for (start, goal) in [
+        ((on_seam, DECK), (p(2000, -1000), Sheet::GROUND)),
+        ((on_seam, Sheet::GROUND), (p(1000, 2000), DECK)),
+        ((on_seam, DECK), (p(1000, 2000), DECK)),
+    ] {
+        let route = MeshSearch::new(&mesh)
+            .find_route(start, goal)
+            .expect("a route");
+        assert!(route.goal_reached, "{start:?} to {goal:?}: {route:?}");
+        assert_eq!(MeshSearch::reaches(&mesh, start, goal), Ok(true));
+    }
 }

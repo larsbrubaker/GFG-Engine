@@ -26,8 +26,8 @@
 //!
 //! The mesh answers where a walker stands with no search: which polygons of a sheet hold a point
 //! (`polygons_containing`, exact, testing only the polygons of the point's cell of a grid,
-//! `locate`) and the point of the mesh, or of one region, nearest another (`nearest_point`,
-//! `nearest_point_in_region`), so a holder can test standing and put a walker back on the mesh
+//! `locate`) and the point of the mesh, or of one region or one sheet, nearest another
+//! (`nearest_point`, `nearest_point_in_region`, `nearest_point_on_sheet`), so a holder can test standing and put a walker back on the mesh
 //! without building a `MeshSearch`.
 //!
 //! A mesh carries its route search's setup (`nav_search::SearchSetup`: its fans and the corners
@@ -251,6 +251,14 @@ impl NavMesh {
     /// back on it. None when the mesh is empty.
     pub fn nearest_point(&self, target: (Point, Sheet)) -> Option<(Point, Sheet)> {
         self.nearest_point_among(|_| true, target)
+    }
+
+    /// The point of `target`'s own sheet nearest it, found as [`NavMesh::nearest_point`] finds
+    /// one but on that sheet alone: where a walker nudged off its sheet's edge is put back on it.
+    /// None when the sheet has no polygon.
+    pub fn nearest_point_on_sheet(&self, target: (Point, Sheet)) -> Option<Point> {
+        self.nearest_point_among(|polygon| polygon.sheet == target.1, target)
+            .map(|(point, _)| point)
     }
 
     fn nearest_point_among(

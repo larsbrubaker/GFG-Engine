@@ -535,6 +535,16 @@ fn start_part(
     let region = mesh.polygons()[first].region;
     // A start exactly where two parts touch at a point stands in the first part only.
     start_polygons.retain(|&p| mesh.polygons()[p].region == region);
+    // A start on a seam (a ramp's foot) stands on the far side too: rooted only on its own
+    // sheet, the seam it lies on would be an edge seen end on, and nothing across it seen.
+    let across: Vec<usize> = start_polygons
+        .iter()
+        .flat_map(|&p| mesh.polygons()[p].neighbours.iter().flatten().copied())
+        .filter(|&q| mesh.polygons()[q].sheet != start.1 && mesh.contains(q, start.0))
+        .collect();
+    start_polygons.extend(across);
+    start_polygons.sort_unstable();
+    start_polygons.dedup();
     let reachable = mesh
         .polygons_containing(goal.0, goal.1)
         .iter()
