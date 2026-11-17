@@ -162,10 +162,14 @@ impl NavMesh {
             .collect()
     }
 
-    /// A region (as [`NavMesh::from_region`] takes one, crossings already repaired) cut into
-    /// convex polygons, counter-clockwise, in no particular order: what one tile of a
-    /// `nav_tiles::TiledNavMesh` holds.
-    pub(crate) fn convex_pieces(region: &[Polygon]) -> Result<Vec<Polygon>, TriangulateError> {
+    /// A region (as [`NavMesh::from_region`] takes one: counter-clockwise outer loops, clockwise
+    /// holes, crossings already repaired, as `nav_region` gives it) cut into convex polygons,
+    /// counter-clockwise, in no particular order, sharing whole edges where they meet. Every
+    /// corner is a corner of the region (`nav_triangulate` adds none), so an outline edge is
+    /// split only where another of its corners lies on it. What one tile of a
+    /// `nav_tiles::TiledNavMesh` holds, and what a sheet's own region is cut into before
+    /// [`NavMesh::from_sheets`] joins it to the others.
+    pub fn convex_pieces(region: &[Polygon]) -> Result<Vec<Polygon>, TriangulateError> {
         Ok(NavMesh::merged_points(&triangulate_region(region)?))
     }
 

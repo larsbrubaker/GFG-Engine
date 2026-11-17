@@ -20,7 +20,8 @@
 //! - `pathing_data`: one set of outlines with its network and distance map.
 //! - `path_finder`: the path finder itself. Start there.
 //! - `nav_region`: where a walker of a given radius may stand: boundaries shrunk, obstacles
-//!   (each solid whatever its winding, its holes stated) grown (clipper2-rust).
+//!   (each solid whatever its winding, its holes stated) grown (clipper2-rust), and areas
+//!   cut out exactly after (so an edge can lie on another surface's lip).
 //! - `nav_repair`: edges clipper2-rust's rounding left crossing, bent to meet at whole-number
 //!   points.
 //! - `nav_triangulate`: that region cut into triangles, constrained Delaunay with exact tests.

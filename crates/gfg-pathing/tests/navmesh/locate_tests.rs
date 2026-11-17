@@ -88,7 +88,7 @@ fn a_tiled_mesh_re_cut_where_an_obstacle_moved_is_located_afresh() {
             .map(|p| Point::new(p.x + 9_000, p.y + 7_000))
             .collect(),
     );
-    let rebuilt = tiled.rebuild(&solids(&field)).expect("the rebuild");
+    let rebuilt = tiled.rebuild(&solids(&field), &[]).expect("the rebuild");
     assert!(rebuilt.changed() > 0, "nothing was cut again");
     agrees_everywhere(tiled.mesh(), size, 53);
 }

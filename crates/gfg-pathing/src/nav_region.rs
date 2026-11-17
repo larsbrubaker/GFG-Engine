@@ -21,6 +21,10 @@
 //! inside another may as well be a mirrored crate on a pond. Each solid's holes are cut from it
 //! alone before the solids are joined, so a hole opens only its own obstacle, and what another
 //! obstacle covers there stays blocked.
+//!
+//! Cut-outs (`walkable_region_cut`) are taken away after the growing, exactly as given: where
+//! another surface takes over (a sheet's cut from the ground beneath), the region ends on the
+//! edge the two are joined along, not a walker's radius before it.
 
 use clipper2_rust::{
     difference_64, inflate_paths_64, intersect_64, union_subjects_64, EndType, FillRule, JoinType,
@@ -121,6 +125,20 @@ pub fn walkable_region_of_solids(
     obstacles: &[Solid],
     agent_radius: i64,
 ) -> Polygons {
+    walkable_region_cut(boundaries, obstacles, &[], agent_radius)
+}
+
+/// [`walkable_region_of_solids`] with `cut_outs` taken away as well, exactly where they lie and
+/// ungrown, after the obstacles are grown: where another surface takes over from this one (a
+/// sheet's cut from the ground beneath), so the region's edge there is the cut-out's own edge,
+/// not a radius short of it, and a seam can join the two along it. Every loop is solid whatever
+/// its winding. With none it is [`walkable_region_of_solids`] exactly.
+pub fn walkable_region_cut(
+    boundaries: &[Polygon],
+    obstacles: &[Solid],
+    cut_outs: &[Polygon],
+    agent_radius: i64,
+) -> Polygons {
     let radius = agent_radius.max(0) as f64;
     let boundary = union_subjects_64(
         &boundaries.iter().map(counter_clockwise).collect(),
@@ -148,6 +166,13 @@ pub fn walkable_region_of_solids(
         )
     } else {
         (boundary, blocked)
+    };
+    let blocked = if cut_outs.is_empty() {
+        blocked
+    } else {
+        let mut taken = blocked;
+        taken.extend(cut_outs.iter().map(counter_clockwise));
+        union_subjects_64(&taken, FillRule::NonZero)
     };
     repair_crossings(&from_paths(&difference_64(
         &boundary,

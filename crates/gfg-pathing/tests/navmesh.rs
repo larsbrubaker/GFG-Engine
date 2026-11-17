@@ -3,6 +3,8 @@
 
 #[path = "navmesh/compare_tests.rs"]
 mod compare_tests;
+#[path = "navmesh/cut_out_tests.rs"]
+mod cut_out_tests;
 #[path = "navmesh/locate_tests.rs"]
 mod locate_tests;
 #[path = "navmesh/mesh_tests.rs"]

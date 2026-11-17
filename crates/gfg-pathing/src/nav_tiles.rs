@@ -1,9 +1,9 @@
 //! The navigation mesh built in square tiles that meet edge to edge, so a change to the
-//! obstacles rebuilds only the tiles it reaches and the result is the mesh a full build gives,
+//! obstacles or the cut-outs rebuilds only the tiles it reaches and the result is the mesh a full build gives,
 //! polygon for polygon (`nav_mesh` holds the mesh; this file decides what each tile is cut from).
 //!
 //! A tile's polygons are a pure function of what goes into it: the level's boundary, the walker's
-//! reach, the tile's square and the obstacles it is cut from. A rebuild works out every tile's
+//! reach, the tile's square and the obstacles and cut-outs it is cut from. A rebuild works out every tile's
 //! inputs again (cheap: boxes only) and cuts again exactly the tiles whose inputs differ from the
 //! ones they were cut from, so a rebuild after any change equals a full build by construction,
 //! whatever the change was: a prop placed, moved, turned or removed, or the ground's water and
@@ -22,15 +22,22 @@
 //! tile line or away from one.
 //!
 //! What goes into a tile is every obstacle whose box, grown as far as its grown outline can reach,
-//! meets the tile's square. Each tile's walkable region is that of its obstacles (`nav_region`),
-//! its edges cut at the tile's four lines at points rounded from the edge taken lowest end first
+//! meets the tile's square, and every cut-out whose own box meets it: an area taken away exactly,
+//! ungrown, after the obstacles are grown (`TiledNavMesh::build_cut`), so the mesh can end on
+//! another surface's lip. Every rebuild is given the cut-outs as they stand now; the mesh keeps
+//! the last ones, and a tile is kept or re-cut by its obstacles and its cut-outs both. Where the
+//! cut-outs given differ from the ones kept, even a rebuild told the area of a change compares
+//! every tile (boxes only), so it still gives the full build. Each tile's walkable region is that
+//! of its obstacles and cut-outs (`nav_region`), its edges cut at the tile's four lines at points rounded from the edge taken lowest end first
 //! (so both sides round the same edge's crossing the same way), then clipped to the square,
 //! triangulated and merged into convex polygons there.
 //!
 //! The tiles are then joined into one mesh (`join`). Where one side of a tile line has a corner the other
 //! has not (a collinear point clipper2-rust dropped on one side, an obstacle's corner touching the
 //! line, or a crossing a unit apart because an obstacle the other side leaves out split the edge
-//! where clipper2-rust rounds), the other side's edge along the line is split at it, so polygons on
+//! where clipper2-rust rounds; a cut-out overlapping an obstacle that spans a tile line can move
+//! that obstacle's edge by up to a unit the same way, where the union of the two rounds), the
+//! other side's edge along the line is split at it, so polygons on
 //! the two sides share whole edges and the search crosses tile lines as it crosses any shared
 //! edge. A crossing a unit apart leaves a sliver of the line a unit long that neither side shares,
 //! so a route on the tiles is the untiled mesh's to within about a millimetre.
@@ -48,7 +55,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use clipper2_rust::{intersect_64, FillRule, Path64, Paths64, Point64};
 
 use crate::nav_mesh::NavMesh;
-use crate::nav_region::{walkable_region_of_solids, Solid};
+use crate::nav_region::{walkable_region_cut, Solid};
 use crate::nav_repair::repair_crossings;
 use crate::nav_triangulate::TriangulateError;
 use crate::point::{Point, Polygon, Rect};
@@ -59,6 +66,7 @@ mod join;
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Cut {
     inputs: Vec<Solid>,
+    cut_outs: Vec<Polygon>,
     polygons: Vec<Polygon>,
 }
 
@@ -101,6 +109,9 @@ impl Rebuilt {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TiledNavMesh {
     boundary: Polygon,
+    /// The areas taken away exactly, after the obstacles are grown, as the last rebuild was given
+    /// them ([`TiledNavMesh::rebuild_cut`]).
+    cut_outs: Vec<Polygon>,
     reach: i64,
     tile_size: i64,
     tiles: Vec<Tile>,
@@ -228,10 +239,11 @@ fn to_path(polygon: &Polygon) -> Path64 {
 fn cut_tile(
     boundary: &Polygon,
     inputs: &[Solid],
+    cut_outs: &[Polygon],
     reach: i64,
     square: Rect,
 ) -> Result<Vec<Polygon>, TriangulateError> {
-    let region = walkable_region_of_solids(std::slice::from_ref(boundary), inputs, reach);
+    let region = walkable_region_cut(std::slice::from_ref(boundary), inputs, cut_outs, reach);
     let split: Paths64 = split_at_lines(&region, square)
         .iter()
         .map(to_path)
@@ -262,15 +274,34 @@ impl TiledNavMesh {
         reach: i64,
         tile_size: i64,
     ) -> Result<TiledNavMesh, TriangulateError> {
+        TiledNavMesh::build_cut(boundary, obstacles, &[], reach, tile_size)
+    }
+
+    /// [`TiledNavMesh::build`] with `cut_outs` taken away exactly, ungrown, after the obstacles
+    /// are grown (`nav_region::walkable_region_cut`): the mesh's edge lies on each cut-out's own
+    /// edge. The cut-outs are kept until a rebuild is given others.
+    pub fn build_cut(
+        boundary: &Polygon,
+        obstacles: &[Solid],
+        cut_outs: &[Polygon],
+        reach: i64,
+        tile_size: i64,
+    ) -> Result<TiledNavMesh, TriangulateError> {
         let mut tiled = TiledNavMesh {
             boundary: boundary.clone(),
+            cut_outs: Vec::new(),
             reach,
             tile_size: tile_size.max(1),
             tiles: Vec::new(),
             mesh: NavMesh::default(),
         };
-        tiled.rebuild(obstacles)?;
+        tiled.rebuild_where(obstacles, cut_outs, None)?;
         Ok(tiled)
+    }
+
+    /// The areas taken away exactly, as the mesh was last built with them.
+    pub fn cut_outs(&self) -> &[Polygon] {
+        &self.cut_outs
     }
 
     /// The mesh as it stands.
@@ -288,30 +319,43 @@ impl TiledNavMesh {
         self.tiles.iter().map(|t| t.square).collect()
     }
 
-    /// The mesh for `obstacles` now, cutting again only the tiles whose inputs changed (see the
-    /// header). On a fault the mesh is left as it was.
-    pub fn rebuild(&mut self, obstacles: &[Solid]) -> Result<Rebuilt, TriangulateError> {
-        self.rebuild_where(obstacles, None)
+    /// The mesh for `obstacles` and `cut_outs` now (see [`TiledNavMesh::build_cut`]; none for a
+    /// mesh of obstacles alone), cutting again only the tiles whose obstacles or cut-outs changed
+    /// (see the header), and keeping `cut_outs`. On a fault the mesh and the cut-outs it keeps are
+    /// left as they were.
+    pub fn rebuild(
+        &mut self,
+        obstacles: &[Solid],
+        cut_outs: &[Polygon],
+    ) -> Result<Rebuilt, TriangulateError> {
+        self.rebuild_where(obstacles, cut_outs, None)
     }
 
     /// [`TiledNavMesh::rebuild`] when only obstacles within `changed` changed: every obstacle
     /// added, removed or moved since the last rebuild has its box (where it was and where it is)
     /// inside one of these rectangles, and the rest are listed in the same order as before. Only
     /// the tiles such a box reaches gather and compare their inputs; the rest are kept as they
-    /// are. Gives what [`TiledNavMesh::rebuild`] gives.
+    /// are. When `cut_outs` differ from the ones the mesh keeps, every tile gathers and compares
+    /// its inputs, as [`TiledNavMesh::rebuild`] does. Gives what [`TiledNavMesh::rebuild`] gives.
     pub fn rebuild_area(
         &mut self,
         obstacles: &[Solid],
+        cut_outs: &[Polygon],
         changed: &[Rect],
     ) -> Result<Rebuilt, TriangulateError> {
-        self.rebuild_where(obstacles, Some(changed))
+        self.rebuild_where(obstacles, cut_outs, Some(changed))
     }
 
+    /// Re-cuts for `obstacles` and `cut_outs`, looking only round `changed` when it is given and
+    /// the cut-outs are the ones kept; keeps `cut_outs` on success.
     fn rebuild_where(
         &mut self,
         obstacles: &[Solid],
+        cut_outs: &[Polygon],
         changed: Option<&[Rect]>,
     ) -> Result<Rebuilt, TriangulateError> {
+        // New cut-outs reach tiles no obstacle's box says: look at every tile.
+        let changed = changed.filter(|_| cut_outs == self.cut_outs.as_slice());
         let size = self.tile_size;
         // Tiles cover only where a walker may stand: the boundary's box shrunk by the reach.
         let Some(bounds) = bounds_of(&self.boundary)
@@ -320,6 +364,7 @@ impl TiledNavMesh {
         else {
             self.tiles.clear();
             self.mesh = NavMesh::default();
+            self.cut_outs = cut_outs.to_vec();
             return Ok(Rebuilt::default());
         };
         let (c0, c1) = (
@@ -352,6 +397,8 @@ impl TiledNavMesh {
                 .collect()
         });
         let boxes = reach_boxes(obstacles, self.reach);
+        // A cut-out is not grown: it reaches a tile only where its own box meets it.
+        let cut_boxes: Vec<Option<Rect>> = cut_outs.iter().map(|c| bounds_of(c)).collect();
         // Each old tile by its south-west corner; nothing of `self` changes until every new
         // tile is cut, so a fault leaves the mesh and its tiles as they were.
         // With the same layout a tile is found by its place in the grid.
@@ -404,26 +451,38 @@ impl TiledNavMesh {
                     .filter(|(_, g)| g.is_some_and(|g| overlap(g, reaches)))
                     .map(|(s, _)| s.clone())
                     .collect();
+                let cuts: Vec<Polygon> = cut_outs
+                    .iter()
+                    .zip(&cut_boxes)
+                    .filter(|(_, b)| b.is_some_and(|b| overlap(b, reaches)))
+                    .map(|(c, _)| c.clone())
+                    .collect();
+                let same = |cut: &Cut| cut.inputs == inputs && cut.cut_outs == cuts;
                 if let Some(i) = found {
                     let tile = &self.tiles[i];
-                    if tile.cut.inputs == inputs {
+                    if same(&tile.cut) {
                         plan.push(Planned::Kept(i));
                         continue;
                     }
-                    if tile.earlier.as_ref().is_some_and(|e| e.inputs == inputs) {
+                    if tile.earlier.as_deref().is_some_and(same) {
                         plan.push(Planned::TakenBack(i));
                         continue;
                     }
                 }
-                let polygons = cut_tile(&self.boundary, &inputs, self.reach, square)?;
+                let polygons = cut_tile(&self.boundary, &inputs, &cuts, self.reach, square)?;
                 cut += 1;
                 plan.push(Planned::Cut {
                     square,
-                    cut: Cut { inputs, polygons },
+                    cut: Cut {
+                        inputs,
+                        cut_outs: cuts,
+                        polygons,
+                    },
                     old: found,
                 });
             }
         }
+        self.cut_outs = cut_outs.to_vec();
         let mut old_tiles: Vec<Option<Tile>> = self.tiles.drain(..).map(Some).collect();
         let mut changed_tiles = Vec::new();
         for (index, step) in plan.into_iter().enumerate() {

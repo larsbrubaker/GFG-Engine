@@ -66,7 +66,7 @@ fn a_tile_by_tile_rebuild_is_the_full_build_after_any_changes() {
             _ => field.insert(which, slanted(&mut lcg)),
         }
         let cut = tiled
-            .rebuild(&solids(&field))
+            .rebuild(&solids(&field), &[])
             .expect("it rebuilds")
             .changed();
         let full =
@@ -83,7 +83,7 @@ fn a_tile_by_tile_rebuild_is_the_full_build_after_any_changes() {
         );
     }
     assert_eq!(
-        tiled.rebuild(&solids(&field)),
+        tiled.rebuild(&solids(&field), &[]),
         Ok(Rebuilt::default()),
         "nothing changed, nothing is cut"
     );
@@ -194,7 +194,7 @@ fn an_area_rebuild_is_the_full_build_polygon_for_polygon_and_an_undo_costs_no_cu
                 changed.push(bounds(&field[which]));
             }
             let rebuilt = tiled
-                .rebuild_area(&solids(&field), &changed)
+                .rebuild_area(&solids(&field), &[], &changed)
                 .expect("it rebuilds");
             let full =
                 TiledNavMesh::build(&boundary(), &solids(&field), REACH, TILE).expect("it builds");
@@ -211,7 +211,7 @@ fn an_area_rebuild_is_the_full_build_polygon_for_polygon_and_an_undo_costs_no_cu
             assert!(rebuilt.cut <= rebuilt.changed(), "seed {seed} step {step}");
             // Undone, the earlier cuts are taken back, then done again, the same.
             let undone = tiled
-                .rebuild_area(&solids(&before), &changed)
+                .rebuild_area(&solids(&before), &[], &changed)
                 .expect("it rebuilds");
             let fresh =
                 TiledNavMesh::build(&boundary(), &solids(&before), REACH, TILE).expect("it builds");
@@ -230,7 +230,7 @@ fn an_area_rebuild_is_the_full_build_polygon_for_polygon_and_an_undo_costs_no_cu
                 "seed {seed} step {step}"
             );
             let redone = tiled
-                .rebuild_area(&solids(&field), &changed)
+                .rebuild_area(&solids(&field), &[], &changed)
                 .expect("it rebuilds");
             assert_eq!(tiled.mesh(), full.mesh(), "seed {seed} step {step}: redone");
             assert_eq!(
@@ -365,9 +365,9 @@ fn area_and_whole_rebuilds_mixed_are_the_full_build_for_every_tile_size() {
             }
             let now = solids(&field);
             let rebuilt = if lcg.below(4) == 0 || whole_next {
-                tiled.rebuild(&now)
+                tiled.rebuild(&now, &[])
             } else {
-                tiled.rebuild_area(&now, &changed)
+                tiled.rebuild_area(&now, &[], &changed)
             };
             match (
                 rebuilt,
