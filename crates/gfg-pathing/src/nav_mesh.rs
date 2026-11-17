@@ -20,9 +20,10 @@
 //! separate, as no body passes through a point (`nav_search` keeps to the same rule).
 //!
 //! The mesh answers where a walker stands with no search: which polygons hold a point
-//! (`polygons_containing`, exact) and the point of the mesh, or of one region, nearest another
-//! (`nearest_point`, `nearest_point_in_region`), so a holder can test standing and put a walker
-//! back on the mesh without building a `MeshSearch`.
+//! (`polygons_containing`, exact, testing only the polygons of the point's cell of a grid,
+//! `locate`) and the point of the mesh, or of one region, nearest another (`nearest_point`,
+//! `nearest_point_in_region`), so a holder can test standing and put a walker back on the mesh
+//! without building a `MeshSearch`.
 //!
 //! A mesh carries its route search's setup (`nav_search::SearchSetup`: its fans and the corners
 //! a route can turn at), made on its first search and kept for the next. The setup is worked
@@ -31,7 +32,7 @@
 //! new `NavMesh` whose setup starts unmade, so a setup is never stale; a patch given no squares
 //! replaces nothing and returns the same mesh, which keeps its setup. A clone keeps the setup it
 //! was made with (the same mesh); equality and the debug form leave it out, so a patched mesh
-//! still equals a fresh build.
+//! still equals a fresh build. The grid `polygons_containing` asks is kept the same way.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
@@ -42,7 +43,10 @@ use crate::nav_search::SearchSetup;
 use crate::nav_triangulate::{triangulate_region, Triangles, TriangulateError};
 use crate::point::{Point, Polygon};
 
+mod locate;
 mod patch;
+
+use locate::PointIndex;
 
 /// One convex polygon of a [`NavMesh`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +69,9 @@ pub struct NavMesh {
     /// What a route search across this mesh is set up with, made on its first search (see the
     /// header). Left out of equality and of the debug form.
     search: OnceLock<SearchSetup>,
+    /// Its polygons by grid cell, made on the first question of where a point is
+    /// (`locate`). Left out of equality and of the debug form, as `search` is.
+    locate: OnceLock<PointIndex>,
 }
 
 impl PartialEq for NavMesh {
@@ -194,6 +201,7 @@ impl NavMesh {
         let region_count = number_regions(&mut nav_polygons);
         NavMesh {
             search: OnceLock::new(),
+            locate: OnceLock::new(),
             vertices,
             polygons: nav_polygons,
             region_count,
@@ -235,8 +243,14 @@ impl NavMesh {
 
     /// Every polygon `point` is inside or on the edge of, in order. Empty when it is off the
     /// mesh: where no walker of the mesh's size stands.
+    /// Only the polygons whose grid cell the point is in are tested (`locate`), which gives the
+    /// answer testing every polygon gives.
     pub fn polygons_containing(&self, point: Point) -> Vec<usize> {
-        (0..self.polygons.len())
+        self.locate
+            .get_or_init(|| PointIndex::new(self))
+            .candidates(point)
+            .iter()
+            .copied()
             .filter(|&p| self.contains(p, point))
             .collect()
     }

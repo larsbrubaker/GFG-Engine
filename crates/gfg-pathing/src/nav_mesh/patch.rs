@@ -41,6 +41,7 @@ impl NavMesh {
             polygons: old_polygons,
             region_count: self_regions,
             search,
+            locate,
         } = self;
         // Every square within one box, so most points are passed over at once.
         let all = squares.iter().fold(None, |acc: Option<Rect>, s| {
@@ -54,12 +55,13 @@ impl NavMesh {
             }))
         });
         let Some(all) = all else {
-            // Nothing replaced: the same mesh, its setup still true of it.
+            // Nothing replaced: the same mesh, its setup and its grid still true of it.
             return NavMesh {
                 vertices: old_vertices,
                 polygons: old_polygons,
                 region_count: self_regions,
                 search,
+                locate,
             };
         };
         let in_one = |points: &mut dyn Iterator<Item = Point>| -> bool {
@@ -207,6 +209,7 @@ impl NavMesh {
             polygons,
             region_count,
             search: OnceLock::new(),
+            locate: OnceLock::new(),
         }
     }
 }

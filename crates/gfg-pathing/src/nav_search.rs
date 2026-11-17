@@ -42,8 +42,8 @@
 //! difference: a mesh whose polygons do not join as their parts say makes the search fail
 //! (`SearchError::NoRoute`) where `reaches` still answers that the goal can be reached. A start
 //! or goal further out than `nav_triangulate::LARGEST_COORDINATE` is refused, which keeps every
-//! product in 128 bits. Points are located by walking the polygons in order
-//! (`NavMesh::polygons_containing`); a spatial index is for when a measurement asks for one.
+//! product in 128 bits. Points are located by the mesh's grid of its polygons
+//! (`NavMesh::polygons_containing`), which answers as walking every polygon in order would.
 //!
 //! The fans and turns a search needs (`SearchSetup`) are worked out from the mesh alone and kept
 //! by the mesh, made on its first search (`NavMesh::search_setup`): the first route after a mesh

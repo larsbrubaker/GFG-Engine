@@ -32,10 +32,10 @@
 //!   reachable point nearest a goal that cannot be reached.
 //! - `nav_turn`: the corners where that route can turn, and which way it can go on from them.
 //!
-//! What was left behind, and why: the original's quadtrees and k-d tree only sped up lookups
-//! that are done here by walking the polygons in order, which gives the same answers; a
-//! spatial index goes back in when a measurement asks for one (Todo/PATHING.md). Its debug
-//! file writing and its thin-wall merging, which the path finder does not use, were not
+//! What was left behind, and why: the original's quadtrees and k-d tree only sped up the path
+//! finder's lookups, which are done here by walking the polygons in order and give the same
+//! answers; the navigation mesh finds the polygons a point is in by a grid of its own
+//! (`nav_mesh`). Its debug file writing and its thin-wall merging, which the path finder does not use, were not
 //! brought over.
 //!
 //! Rules that span the files: the navigation mesh decides every geometric question by exact
