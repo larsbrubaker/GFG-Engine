@@ -12,12 +12,16 @@
 //! is then told the other is its neighbour across it. The seams' order changes nothing: each
 //! joins one edge pair, and an edge already joined is refused.
 //!
+//! [`NavMesh::from_sheets_along`] takes seams as segments the two sides were cut along on their own:
+//! their edges there are split at each other's corners and joined (`seams`).
+//!
 //! Everything a one-plan mesh does carries over unchanged: on one sheet the corners, polygons,
 //! neighbours and regions are exactly those `from_convex_polygons` gives. A region (a part no
 //! route leaves) runs across seams.
 
 use std::collections::BTreeMap;
 
+use super::seams::{split_along, SeamJoin};
 use super::{cross, lowest_first, number_regions, NavMesh, NavPolygon};
 use crate::nav_triangulate::LARGEST_COORDINATE;
 use crate::point::{Point, Polygon};
@@ -124,6 +128,35 @@ impl NavMesh {
             }
         }
         assemble(polygons, seams)
+    }
+
+    /// The mesh of convex polygons, each counter-clockwise and on its sheet, polygons on one sheet
+    /// sharing whole edges where they meet, and sheets joined wherever each sheet's outline runs
+    /// along a seam's segment, the two sides' edges split at each other's corners there
+    /// (`seams`): what each seam joined, in the order of `seams`. Refused only for a polygon
+    /// [`NavMesh::from_sheets`] refuses or a seam joining a sheet to itself. The same polygons
+    /// and seams in any order give the same mesh.
+    pub fn from_sheets_along(
+        polygons: Vec<(Sheet, Polygon)>,
+        seams: &[Seam],
+    ) -> Result<(NavMesh, Vec<SeamJoin>), MeshInputError> {
+        for (index, (_, polygon)) in polygons.iter().enumerate() {
+            if polygon.iter().any(|p| {
+                [p.x, p.y]
+                    .iter()
+                    .any(|v| v.unsigned_abs() >= LARGEST_COORDINATE as u64)
+            }) {
+                return Err(MeshInputError::OutOfRange(index));
+            }
+            if !convex(polygon) {
+                return Err(MeshInputError::NotConvex(index));
+            }
+        }
+        if let Some(seam) = seams.iter().find(|s| s.sheets[0] == s.sheets[1]) {
+            return Err(MeshInputError::UnmatchedSeam(*seam));
+        }
+        let (polygons, exact, joins) = split_along(polygons, seams);
+        Ok((assemble(polygons, &exact)?, joins))
     }
 }
 

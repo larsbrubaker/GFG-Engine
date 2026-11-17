@@ -13,6 +13,10 @@ mod mesh_tests;
 mod outline_tests;
 #[path = "navmesh/reach_tests.rs"]
 mod reach_tests;
+#[path = "navmesh/region_within_tests.rs"]
+mod region_within_tests;
+#[path = "navmesh/seam_join_tests.rs"]
+mod seam_join_tests;
 #[path = "navmesh/search_tests.rs"]
 mod search_tests;
 #[path = "navmesh/sheets_tests.rs"]

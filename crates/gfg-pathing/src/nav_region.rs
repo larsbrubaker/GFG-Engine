@@ -25,6 +25,10 @@
 //! Cut-outs (`walkable_region_cut`) are taken away after the growing, exactly as given: where
 //! another surface takes over (a sheet's cut from the ground beneath), the region ends on the
 //! edge the two are joined along, not a walker's radius before it.
+//!
+//! A raised surface's region (`region_within`) keeps its own outline exactly, unshrunk, a corner
+//! lying straight along an edge included, and takes away only what stands in the way on it grown
+//! by the radius: a sheet runs right up to its lips, where it meets the ground.
 
 use clipper2_rust::{
     difference_64, inflate_paths_64, intersect_64, union_subjects_64, EndType, FillRule, JoinType,
@@ -204,4 +208,31 @@ pub fn grown_cover(obstacles: &[Solid], radius: i64, limit: &Polygon) -> Polygon
         &vec![counter_clockwise(limit)],
         FillRule::NonZero,
     ))
+}
+
+/// What of `areas` (each solid less its own holes, joined, winding as `covered` takes it) is left
+/// once `obstacles` grown by `radius` units with squared corners are taken away, the areas' own
+/// edges kept exactly where they are (not shrunk, unlike a boundary): a raised surface's region,
+/// its outline less what stands in the way on it. Outer loops come back counter-clockwise and
+/// holes clockwise, crossings repaired, as [`walkable_region_of_solids`] gives them.
+pub fn region_within(areas: &[Solid], obstacles: &[Solid], radius: i64) -> Polygons {
+    let within = covered(areas);
+    let blocked = covered(obstacles);
+    let blocked = if radius > 0 {
+        inflate_paths_64(
+            &blocked,
+            radius as f64,
+            JoinType::Square,
+            EndType::Polygon,
+            MITER_LIMIT,
+            0.0,
+        )
+    } else {
+        blocked
+    };
+    repair_crossings(&from_paths(&difference_64(
+        &within,
+        &blocked,
+        FillRule::NonZero,
+    )))
 }

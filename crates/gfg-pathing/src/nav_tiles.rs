@@ -1,46 +1,47 @@
-//! The navigation mesh built in square tiles that meet edge to edge, so a change to the
-//! obstacles or the cut-outs rebuilds only the tiles it reaches and the result is the mesh a full build gives,
-//! polygon for polygon (`nav_mesh` holds the mesh; this file decides what each tile is cut from).
+//! The navigation mesh built in square tiles that meet edge to edge, so a change to the obstacles
+//! or the cut-outs rebuilds only the tiles it reaches and the result is the mesh a full build
+//! gives, polygon for polygon (`nav_mesh` holds the mesh; this file decides what each tile is cut
+//! from).
 //!
 //! A tile's polygons are a pure function of what goes into it: the level's boundary, the walker's
-//! reach, the tile's square and the obstacles and cut-outs it is cut from. A rebuild works out every tile's
-//! inputs again (cheap: boxes only) and cuts again exactly the tiles whose inputs differ from the
-//! ones they were cut from, so a rebuild after any change equals a full build by construction,
-//! whatever the change was: a prop placed, moved, turned or removed, or the ground's water and
-//! steps edited. Told where the change lies (`TiledNavMesh::rebuild_area`: the boxes of the
-//! obstacles added or removed, a doorway's areas when its door opens or shuts), only the tiles
+//! reach, the tile's square and the obstacles and cut-outs it is cut from. A rebuild works out
+//! every tile's inputs again (cheap: boxes only) and cuts again exactly the tiles whose inputs
+//! differ from the ones they were cut from, so a rebuild after any change equals a full build by
+//! construction, whatever the change was: a prop placed, moved, turned or removed, or the ground's
+//! water and steps edited. Told where the change lies (`TiledNavMesh::rebuild_area`: the boxes of
+//! the obstacles added or removed, a doorway's areas when its door opens or shuts), only the tiles
 //! those boxes reach gather and compare their inputs; the rest are kept by index (a debug build
 //! checks their inputs did not change, so a caller who leaves out a box is caught). Each tile keeps
-//! the cut before its last with what it was cut from, so a change undone (a door shut again)
-//! takes that back instead of cutting: one cut a tile, so the cache is bounded and its contents
-//! follow from the order of the rebuilds alone.
+//! the cut before its last with what it was cut from, so a change undone (a door shut again) takes
+//! that back instead of cutting: one cut a tile, so the cache is bounded and its contents follow
+//! from the order of the rebuilds alone.
 //!
-//! The tiled region is the untiled one (`nav_region::walkable_region_of_solids` over every
-//! obstacle at once) to within a unit, not exactly: a tile's outline is clipper2-rust's union of
-//! only the obstacles that reach it, which rounds the crossings among them on its own, and the
-//! cut at a tile line bends an edge by under a unit. Either can move a corner by a unit, near a
-//! tile line or away from one.
+//! The tiled region is the untiled one (`nav_region::walkable_region_of_solids` over every obstacle
+//! at once) to within a unit, not exactly: a tile's outline is clipper2-rust's union of only the
+//! obstacles that reach it, which rounds the crossings among them on its own, and the cut at a tile
+//! line bends an edge by under a unit. Either can move a corner by a unit, near a tile line or away
+//! from one.
 //!
 //! What goes into a tile is every obstacle whose box, grown as far as its grown outline can reach,
 //! meets the tile's square, and every cut-out whose own box meets it: an area taken away exactly,
 //! ungrown, after the obstacles are grown (`TiledNavMesh::build_cut`), so the mesh can end on
-//! another surface's lip. Every rebuild is given the cut-outs as they stand now; the mesh keeps
-//! the last ones, and a tile is kept or re-cut by its obstacles and its cut-outs both. Where the
+//! another surface's lip. Every rebuild is given the cut-outs as they stand now; the mesh keeps the
+//! last ones, and a tile is kept or re-cut by its obstacles and its cut-outs both. Where the
 //! cut-outs given differ from the ones kept, even a rebuild told the area of a change compares
 //! every tile (boxes only), so it still gives the full build. Each tile's walkable region is that
-//! of its obstacles and cut-outs (`nav_region`), its edges cut at the tile's four lines at points rounded from the edge taken lowest end first
-//! (so both sides round the same edge's crossing the same way), then clipped to the square,
-//! triangulated and merged into convex polygons there.
+//! of its obstacles and cut-outs (`nav_region`), its edges cut at the tile's four lines at points
+//! rounded from the edge taken lowest end first (so both sides round the same edge's crossing the
+//! same way), then clipped to the square, triangulated and merged into convex polygons there.
 //!
-//! The tiles are then joined into one mesh (`join`). Where one side of a tile line has a corner the other
-//! has not (a collinear point clipper2-rust dropped on one side, an obstacle's corner touching the
-//! line, or a crossing a unit apart because an obstacle the other side leaves out split the edge
-//! where clipper2-rust rounds; a cut-out overlapping an obstacle that spans a tile line can move
-//! that obstacle's edge by up to a unit the same way, where the union of the two rounds), the
-//! other side's edge along the line is split at it, so polygons on
-//! the two sides share whole edges and the search crosses tile lines as it crosses any shared
-//! edge. A crossing a unit apart leaves a sliver of the line a unit long that neither side shares,
-//! so a route on the tiles is the untiled mesh's to within about a millimetre.
+//! The tiles are then joined into one mesh (`join`). Where one side of a tile line has a corner the
+//! other has not (a collinear point clipper2-rust dropped on one side, an obstacle's corner
+//! touching the line, or a crossing a unit apart because an obstacle the other side leaves out
+//! split the edge where clipper2-rust rounds; a cut-out overlapping an obstacle that spans a tile
+//! line can move that obstacle's edge by up to a unit the same way, where the union of the two
+//! rounds), the other side's edge along the line is split at it, so polygons on the two sides share
+//! whole edges and the search crosses tile lines as it crosses any shared edge. A crossing a unit
+//! apart leaves a sliver of the line a unit long that neither side shares, so a route on the tiles
+//! is the untiled mesh's to within about a millimetre.
 //!
 //! A rebuild joins again only the tiles whose polygons changed and the four beside each, keeping
 //! every tile's joined polygons, and patches the mesh where they lie (`NavMesh::patched`), which

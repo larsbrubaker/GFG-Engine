@@ -50,8 +50,10 @@ use crate::point::{Point, Polygon};
 
 mod locate;
 mod patch;
+mod seams;
 mod sheets;
 
+pub use seams::{SeamJoin, SEAM_DRIFT};
 pub use sheets::{MeshInputError, Seam, Sheet};
 
 use locate::PointIndex;

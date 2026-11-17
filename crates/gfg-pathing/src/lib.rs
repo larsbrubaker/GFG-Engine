@@ -72,7 +72,7 @@ pub mod polygons;
 pub mod segments;
 pub mod winding;
 
-pub use nav_mesh::{MeshInputError, NavMesh, NavPolygon, Seam, Sheet};
+pub use nav_mesh::{MeshInputError, NavMesh, NavPolygon, Seam, SeamJoin, Sheet, SEAM_DRIFT};
 pub use nav_region::Solid;
 pub use nav_search::{MeshRoute, MeshSearch, SearchError};
 pub use nav_tiles::{Rebuilt, TiledNavMesh};
