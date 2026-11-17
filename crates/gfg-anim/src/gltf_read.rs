@@ -47,7 +47,7 @@ use gltf::accessor::{DataType, Dimensions};
 
 use crate::clip::Clip;
 use crate::error::AnimError;
-use crate::gltf_clips::{clips_of, stated_travel};
+use crate::gltf_clips::{clips_of, stated_events, stated_travel};
 use crate::gltf_parse::{glb_buffers, parse_glb};
 use crate::gltf_skin::{the_skin, SkinLayout};
 use crate::skeleton::Skeleton;
@@ -77,6 +77,10 @@ pub struct Rig {
     /// states it (`stated_travel`): the art bake knows a captured gait's travel exactly. A clip
     /// with none stated is measured from its posed feet by whoever plays it.
     pub travel: BTreeMap<String, f32>,
+    /// The named moments of a clip (`hit`, `release`), by clip name and then event name, in
+    /// seconds from the clip's start, where the file states them (`stated_events`): what an
+    /// action is timed by, so its `hit` falls when the blow lands.
+    pub events: BTreeMap<String, BTreeMap<String, f32>>,
     joint_remap: Vec<u16>,
 }
 
@@ -121,10 +125,12 @@ pub fn read_rig_from(
         clip.bind(&skeleton)?;
     }
     let travel = stated_travel(document)?;
+    let events = stated_events(document, &clips)?;
     Ok(Some(Rig {
         skeleton,
         clips,
         travel,
+        events,
         joint_remap: layout.remap,
     }))
 }

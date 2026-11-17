@@ -2,6 +2,8 @@
 // poses, poses blended and turned into skin matrices. The helpers here build the small skeletons
 // and clips the tests share.
 
+#[path = "anim/event_tests.rs"]
+mod event_tests;
 #[path = "anim/gltf_refusal_tests.rs"]
 mod gltf_refusal_tests;
 #[path = "anim/gltf_tests.rs"]

@@ -1,7 +1,8 @@
 //! A file's animations read as clips (`gltf_read.rs` binds them to the rig's skeleton when
 //! there is one). Each channel becomes one part of the track of the bone its node names; a clip
 //! lasts until its latest key. An animation may state the ground a cycle of it travels in its
-//! extras, `{"travel": metres}` (`stated_travel`, the rig's `travel`).
+//! extras, `{"travel": metres}` (`stated_travel`, the rig's `travel`), and its named moments,
+//! `{"events": {"hit": seconds}}` (`stated_events`, the rig's `events`), each within the clip.
 //!
 //! What it refuses, naming the animation and the node: a channel whose target node is past the
 //! end of the node list or whose part is unknown (checked in the file's JSON, before the glTF
@@ -26,29 +27,39 @@ use crate::error::AnimError;
 use crate::gltf_read::{check_accessor, node_label, Expect, Integers};
 use crate::gltf_skin::SkinLayout;
 
-/// The ground a cycle of each animation passes under the figure, by name, where the file states
-/// it: the animation's extras `{"travel": metres}`. An animation with no extras, or extras
-/// without `travel`, states none. Refuses extras that are not a JSON object and a travel that is
-/// not a finite number above zero, naming the animation.
-pub(crate) fn stated_travel(document: &gltf::Document) -> Result<BTreeMap<String, f32>, AnimError> {
-    let mut out = BTreeMap::new();
+/// Each named animation's extras, a JSON object, where it has any: refuses extras that do not
+/// read or are not an object, naming the animation.
+fn extras_of(document: &gltf::Document) -> Result<Vec<(String, gltf::json::Value)>, AnimError> {
+    let mut out = Vec::new();
     for animation in document.animations() {
         let (Some(name), Some(raw)) = (animation.name(), animation.extras()) else {
             continue;
         };
         let value: gltf::json::Value = gltf::json::deserialize::from_str(raw.get())
             .map_err(|e| AnimError(format!("animation \"{name}\": its extras do not read: {e}")))?;
-        let Some(fields) = value.as_object() else {
+        if !value.is_object() {
             return Err(AnimError(format!(
                 "animation \"{name}\": its extras are {value}, not an object"
             )));
-        };
+        }
+        out.push((name.to_string(), value));
+    }
+    Ok(out)
+}
+
+/// The ground a cycle of each animation passes under the figure, by name, where the file states
+/// it: the animation's extras `{"travel": metres}`. An animation with no extras, or extras
+/// without `travel`, states none. Refuses extras that are not a JSON object and a travel that is
+/// not a finite number above zero, naming the animation.
+pub(crate) fn stated_travel(document: &gltf::Document) -> Result<BTreeMap<String, f32>, AnimError> {
+    let mut out = BTreeMap::new();
+    for (name, fields) in extras_of(document)? {
         let Some(travel) = fields.get("travel") else {
             continue;
         };
         match travel.as_f64() {
             Some(metres) if metres.is_finite() && metres > 0.0 => {
-                out.insert(name.to_string(), metres as f32);
+                out.insert(name, metres as f32);
             }
             _ => {
                 return Err(AnimError(format!(
@@ -57,6 +68,51 @@ pub(crate) fn stated_travel(document: &gltf::Document) -> Result<BTreeMap<String
                 )))
             }
         }
+    }
+    Ok(out)
+}
+
+/// The named moments of each animation, by clip name and then event name, in seconds from the
+/// clip's start, where the file states them: the animation's extras `{"events": {"hit": 0.4}}`.
+/// The names are free (the game reads the ones it knows, such as `hit`). Refuses, naming the
+/// animation and the event, `events` that is not an object and a time that is not a finite
+/// number within `clips`' clip of that name (0 to its duration).
+pub(crate) fn stated_events(
+    document: &gltf::Document,
+    clips: &[Clip],
+) -> Result<BTreeMap<String, BTreeMap<String, f32>>, AnimError> {
+    let mut out = BTreeMap::new();
+    for (name, fields) in extras_of(document)? {
+        let Some(events) = fields.get("events") else {
+            continue;
+        };
+        let Some(events) = events.as_object() else {
+            return Err(AnimError(format!(
+                "animation \"{name}\" states its events as {events}: events are an object of \
+                 names to seconds from the clip's start"
+            )));
+        };
+        let duration = clips
+            .iter()
+            .find(|clip| clip.name == name)
+            .map_or(0.0, |clip| clip.duration);
+        let mut times = BTreeMap::new();
+        for (event, at) in events {
+            match at.as_f64() {
+                Some(seconds)
+                    if seconds.is_finite() && (0.0..=f64::from(duration)).contains(&seconds) =>
+                {
+                    times.insert(event.clone(), seconds as f32);
+                }
+                _ => {
+                    return Err(AnimError(format!(
+                        "animation \"{name}\" puts its event \"{event}\" at {at}: an event's \
+                         time is seconds from the clip's start, within its {duration} seconds"
+                    )))
+                }
+            }
+        }
+        out.insert(name, times);
     }
     Ok(out)
 }
