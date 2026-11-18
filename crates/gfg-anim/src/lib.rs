@@ -37,6 +37,9 @@
 //!   the animations. `gltf_skin_weights` reads a skinned primitive's bones and weights, up to
 //!   eight a vertex, and `check_accessor`, which every read of a glb's binary data goes through first
 //!   (the renderer's loader's too), is public so that no reader panics the glTF crate.
+//! - `gltf_tiers`: a body file's far and near meshes checked (`check_tiers`), the one check
+//!   the renderer's loader and the art bake's report both make, so a modeller meets one message
+//!   for one mistake.
 //!
 //! Rules that span the files: a bone is found by name only when a clip is bound; after that
 //! everything is by index, in the skeleton's order, where a parent always comes before its
@@ -55,6 +58,7 @@ mod gltf_parse;
 mod gltf_read;
 mod gltf_skin;
 mod gltf_skin_weights;
+mod gltf_tiers;
 mod pose;
 mod reach;
 mod skeleton;
@@ -67,6 +71,7 @@ pub use gltf_read::{
     GLTF_TO_GAME,
 };
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights, MAX_BONES};
+pub use gltf_tiers::{check_tiers, mesh_is_near, near_node, MeshNode, NearPairing, NEAR_SUFFIX};
 pub use pose::{check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE};
 pub use reach::{joint_reach, JointReach, Reach};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};
