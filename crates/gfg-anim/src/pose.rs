@@ -16,9 +16,15 @@
 //! `Pose::from_skin_matrices` undoes `skin_matrices`, for a reader that holds only a palette (the
 //! developer tools reading a drawn figure's driven bones): each bone's placement in the
 //! skeleton's space is its skin matrix with the root frame and its inverse bind undone, and its
-//! local placement that taken relative to its parent's. It refuses a placement it cannot undo
-//! (`UNDO_DETERMINANT`): a bone scaled toward nothing, as a death clip's vanishing bones are,
-//! leaves no turn to read, and inverting it would give numbers that are not numbers. A
+//! local placement that taken relative to its parent's. A bone shrunk evenly, however small (a
+//! death clip vanishes a body by shrinking its bones to a thousandth, their children to a
+//! millionth), still reads back its turn and its scale: shrinking every axis alike moves only
+//! the f32 exponents, so the turn keeps its full precision (a child's offset under a shrunk
+//! parent comes back only as precisely as it is drawn, shrunk with it). It refuses only one that
+//! truly cannot be undone: one at no size (its determinant zero, or too small for an f32 to
+//! hold at full precision, or not a number), which leaves no turn to read; one squashed flat,
+//! its shortest axis under `UNDO_SQUASH` of its longest, whose turn about the flat axis is
+//! lost in the rounding; and one that undoes to numbers that are not finite. A
 //! placement is read back as scale, then rotation, then translation; a placement mirrored
 //! (a negative scale) reads back with the mirror on its X axis, so its rotation may differ from
 //! the one posed, though the matrix is the same.
@@ -171,17 +177,18 @@ pub fn skin_matrices(
     Ok(())
 }
 
-/// The smallest size, by its determinant, of a bone's placement in the skeleton's space that
-/// `Pose::from_skin_matrices` undoes: a bone shrunk below about a thousandth along each of its
-/// axes is refused rather than inverted.
-pub const UNDO_DETERMINANT: f32 = 1e-9;
+/// The thinnest a bone's placement in the skeleton's space may be squashed and still be undone
+/// by `Pose::from_skin_matrices`: its shortest axis over its longest. Below it the placement is
+/// all but flat, and its turn about the flat axis is lost in the f32 rounding.
+pub const UNDO_SQUASH: f32 = 1e-3;
 
 impl Pose {
     /// The pose `palette` was skinned from by `skin_matrices` on `skeleton` (the file header),
     /// one placement per skin matrix, within the f32 products' precision. Refuses, naming the
     /// skeleton, a palette that is neither the far tier's length nor every bone's, and, naming
-    /// the bone, a skin matrix that is not finite or whose placement in the skeleton's space is
-    /// smaller than `UNDO_DETERMINANT` (or turns out not finite once undone).
+    /// the bone, a skin matrix that is not finite, whose placement in the skeleton's space is at
+    /// no size (a determinant that is not a normal f32) or squashed flatter than `UNDO_SQUASH`,
+    /// or that turns out not finite once undone. A placement shrunk evenly undoes however small.
     pub fn from_skin_matrices(skeleton: &Skeleton, palette: &[Mat4]) -> Result<Pose, AnimError> {
         check_tier(
             skeleton.name(),
@@ -205,10 +212,19 @@ impl Pose {
                 return Err(refuse(&joint.name, "is not finite numbers"));
             }
             let world = root * *skin * inverse_bind.inverse();
-            if !world.is_finite() || world.determinant().abs() < UNDO_DETERMINANT {
+            if !world.is_finite() || !world.determinant().is_normal() {
                 return Err(refuse(
                     &joint.name,
-                    "places the bone scaled toward nothing: it has no turn to read back",
+                    "places the bone at no size: it has no turn to read back",
+                ));
+            }
+            let axes = [world.x_axis, world.y_axis, world.z_axis].map(|a| a.truncate().length());
+            let (short, long) =
+                (axes.iter()).fold((f32::INFINITY, 0.0f32), |(s, l), &a| (s.min(a), l.max(a)));
+            if short < UNDO_SQUASH * long {
+                return Err(refuse(
+                    &joint.name,
+                    "squashes the bone flat: its turn about the flat axis is lost",
                 ));
             }
             // `Skeleton::new` put every parent before its children, so the parent is already here.

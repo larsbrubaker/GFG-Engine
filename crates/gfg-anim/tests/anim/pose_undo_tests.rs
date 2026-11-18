@@ -1,7 +1,8 @@
 // A palette undone back into its pose (`Pose::from_skin_matrices`): a pose of every bone and of
 // the far tier alone, under a scaled and turned root frame and with a bone scaled unevenly, come
-// back as posed; a palette of neither tier's length, one with a bone scaled to nothing and one
-// that is not numbers are refused, naming why.
+// back as posed, and so does one whose bones a death clip has shrunk evenly to a thousandth and a
+// millionth, their turns and scales exact; a palette of neither tier's length, one with a bone
+// at no size, one with a bone squashed flat and one that is not numbers are refused, naming why.
 
 use glam::{Mat4, Quat, Vec3};
 use xrpg_anim::{model_matrices, skin_matrices, Pose, Skeleton, Transform};
@@ -92,6 +93,42 @@ fn a_palette_undoes_to_the_pose_it_was_skinned_from_at_either_tier() {
 }
 
 #[test]
+fn a_bone_shrunk_evenly_toward_nothing_reads_back_its_turn_and_scale() {
+    // As a death clip vanishes a body: the spine shrunk to a millionth and turned 60 degrees,
+    // the arm under it a thousandth of that, so it stands at a billionth in the skeleton's space.
+    let skeleton = chain();
+    let mut pose = posed();
+    pose.locals[1].rotation = Quat::from_rotation_x(60f32.to_radians());
+    pose.locals[1].scale = Vec3::splat(1e-6);
+    pose.locals[2].scale = Vec3::splat(1e-3);
+    let mut palette = Vec::new();
+    skin_matrices(&skeleton, &pose, &mut palette).expect("the pose fits");
+    let back = Pose::from_skin_matrices(&skeleton, &palette).expect("a shrunk body undoes");
+    let degrees = (back.locals[1].rotation)
+        .angle_between(Quat::IDENTITY)
+        .to_degrees();
+    assert!(
+        (degrees - 60.0).abs() < 1e-3,
+        "the spine turns {degrees} degrees"
+    );
+    // Every turn reads back, and every scale to its own size, not merely to within a millionth
+    // of nothing. An offset under a shrunk parent is drawn shrunk with it, so it holds to the
+    // precision of where it is drawn: within a hundredth of a millimetre once shrunk.
+    let mut parent_size = 1.0f32;
+    for (k, (b, p)) in back.locals.iter().zip(&pose.locals).enumerate() {
+        assert!(same_turn(b.rotation, p.rotation), "bone {k}: {b:?} {p:?}");
+        let scaled = (b.scale / p.scale - Vec3::ONE).abs().max_element();
+        assert!(scaled < 1e-4, "bone {k}: {b:?} {p:?}");
+        let drawn_off = (b.translation - p.translation).length() * parent_size;
+        assert!(
+            drawn_off < 1e-5,
+            "bone {k}'s offset is drawn {drawn_off} m off"
+        );
+        parent_size *= p.scale.x;
+    }
+}
+
+#[test]
 fn a_palette_that_cannot_be_undone_is_refused() {
     let skeleton = chain();
     let mut palette = Vec::new();
@@ -102,11 +139,18 @@ fn a_palette_that_cannot_be_undone_is_refused() {
     assert!(why.0.contains("\"chain\""), "{why}");
 
     let mut vanished = posed();
-    vanished.locals[1].scale = Vec3::splat(1e-4);
+    vanished.locals[1].scale = Vec3::ZERO;
     skin_matrices(&skeleton, &vanished, &mut palette).expect("the pose fits");
-    let why = Pose::from_skin_matrices(&skeleton, &palette).expect_err("a vanished spine");
+    let why = Pose::from_skin_matrices(&skeleton, &palette).expect_err("a spine at no size");
     assert!(why.0.contains("bone \"spine\""), "{why}");
-    assert!(why.0.contains("scaled toward nothing"), "{why}");
+    assert!(why.0.contains("at no size"), "{why}");
+
+    let mut squashed = posed();
+    squashed.locals[1].scale = Vec3::new(1.0, 1.0, 1e-4);
+    skin_matrices(&skeleton, &squashed, &mut palette).expect("the pose fits");
+    let why = Pose::from_skin_matrices(&skeleton, &palette).expect_err("a squashed spine");
+    assert!(why.0.contains("bone \"spine\""), "{why}");
+    assert!(why.0.contains("squashes the bone flat"), "{why}");
 
     skin_matrices(&skeleton, &posed(), &mut palette).expect("the pose fits");
     palette[3].x_axis.x = f32::NAN;

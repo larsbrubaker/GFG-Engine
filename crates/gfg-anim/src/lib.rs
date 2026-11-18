@@ -81,7 +81,7 @@ pub use gltf_read::{
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights, MAX_BONES};
 pub use gltf_tiers::{check_tiers, mesh_is_near, near_node, MeshNode, NearPairing, NEAR_SUFFIX};
 pub use pose::{
-    check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE, UNDO_DETERMINANT,
+    check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE, UNDO_SQUASH,
 };
 pub use reach::{joint_reach, JointReach, Reach};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};
