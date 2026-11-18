@@ -5,18 +5,21 @@
 // a far pose is untouched; each malformed twist is refused in words naming the bone and why.
 
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{model_matrices, read_rig, Drivers, Joint, Pose, Skeleton, Transform, Twist};
+use xrpg_anim::{
+    model_matrices, read_rig, DrivenReading, Drivers, Joint, Pose, Skeleton, SourceReading,
+    Transform, Twist, TwistSource,
+};
 
 use super::{joint, near, same_turn};
 
 /// Where the small limb's hand rests from its forearm: the limb's axis, along no one axis, and
 /// with no part along Y, so a half turn about Y is a swing with exactly no twist in it.
-const HAND_AT: Vec3 = Vec3::new(0.8, 0.0, -0.45);
+pub(super) const HAND_AT: Vec3 = Vec3::new(0.8, 0.0, -0.45);
 
 /// A small limb: a shoulder (the root), a forearm under it turned at rest, a hand (at rest
 /// unturned) and a finger under that, a knob resting on the forearm's origin, and two near bones
 /// under the forearm: `twist` off the limb's axis and turned at rest, and `elbow_twist`.
-fn limb() -> Skeleton {
+pub(super) fn limb() -> Skeleton {
     let turned = |name: &str, parent: u16, translation: Vec3, rotation: Quat| Joint {
         name: name.to_string(),
         parent: Some(parent),
@@ -44,31 +47,47 @@ fn limb() -> Skeleton {
     Skeleton::tiered("limb", joints, 5, binds, Mat4::IDENTITY).expect("the limb is a skeleton")
 }
 
-fn twist(bone: &str, twist_of: &str, along: &str, share: f32) -> Twist {
+/// A twist of `bone` following one bone, `twist_of`, by `share`.
+pub(super) fn twist(bone: &str, twist_of: &str, along: &str, share: f32) -> Twist {
+    twist_of_all(bone, along, &[(twist_of, share)])
+}
+
+/// A twist of `bone` following each of `follows`, a bone and its share, in that order.
+pub(super) fn twist_of_all(bone: &str, along: &str, follows: &[(&str, f32)]) -> Twist {
     Twist {
         bone: bone.to_string(),
-        twist_of: twist_of.to_string(),
         along: along.to_string(),
-        share,
+        follows: (follows.iter())
+            .map(|&(bone, share)| TwistSource {
+                bone: bone.to_string(),
+                share,
+            })
+            .collect(),
     }
 }
 
+/// The one bone a one-source twist's reading follows.
+pub(super) fn only(reading: &DrivenReading) -> &SourceReading {
+    assert_eq!(reading.sources.len(), 1, "{reading:?}");
+    &reading.sources[0]
+}
+
 /// A turn of `degrees` about the unit `axis`.
-fn about(axis: Vec3, degrees: f32) -> Quat {
+pub(super) fn about(axis: Vec3, degrees: f32) -> Quat {
     Quat::from_axis_angle(axis, degrees.to_radians())
 }
 
 /// The bone's rest placement.
-fn rest(skeleton: &Skeleton, bone: usize) -> Transform {
+pub(super) fn rest(skeleton: &Skeleton, bone: usize) -> Transform {
     skeleton.joints()[bone].rest
 }
 
-fn index(skeleton: &Skeleton, name: &str) -> usize {
+pub(super) fn index(skeleton: &Skeleton, name: &str) -> usize {
     (skeleton.joint_index(name)).unwrap_or_else(|| panic!("no bone \"{name}\""))
 }
 
 /// The axis of a limb: the rest translation of `along`, as a unit vector.
-fn axis_of(skeleton: &Skeleton, along: &str) -> Vec3 {
+pub(super) fn axis_of(skeleton: &Skeleton, along: &str) -> Vec3 {
     rest(skeleton, index(skeleton, along))
         .translation
         .normalize()
@@ -76,7 +95,13 @@ fn axis_of(skeleton: &Skeleton, along: &str) -> Vec3 {
 
 /// Whether the driven bone rests turned by `degrees` about `axis` in its parent's frame: its
 /// rotation and its translation turned, its scale its rest's.
-fn turned_by(skeleton: &Skeleton, pose: &Pose, bone: &str, axis: Vec3, degrees: f32) -> bool {
+pub(super) fn turned_by(
+    skeleton: &Skeleton,
+    pose: &Pose,
+    bone: &str,
+    axis: Vec3,
+    degrees: f32,
+) -> bool {
     let bone = index(skeleton, bone);
     let (rest, local) = (rest(skeleton, bone), pose.locals[bone]);
     let turn = about(axis, degrees);
@@ -85,7 +110,7 @@ fn turned_by(skeleton: &Skeleton, pose: &Pose, bone: &str, axis: Vec3, degrees: 
         && local.scale == rest.scale
 }
 
-fn close(a: f32, b: f32) -> bool {
+pub(super) fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
@@ -101,10 +126,10 @@ fn a_half_turn_of_the_hand_gives_the_wrist_twist_a_quarter_turn() {
     assert!(turned_by(&skeleton, &pose, "twist", axis, 90.0));
     let reading = &drivers.read(&pose)[0];
     assert_eq!(
-        (reading.bone.as_str(), reading.twist_of.as_str()),
+        (reading.bone.as_str(), only(reading).bone.as_str()),
         ("twist", "hand")
     );
-    assert!(close(reading.twist_degrees, 180.0), "{reading:?}");
+    assert!(close(only(reading).twist_degrees, 180.0), "{reading:?}");
     assert!(close(reading.turn_degrees, 90.0), "{reading:?}");
 }
 
@@ -120,7 +145,7 @@ fn the_parents_own_twist_is_counter_turned() {
     drivers.drive(&mut pose);
     assert!(turned_by(&skeleton, &pose, "elbow_twist", axis, -60.0));
     let reading = &drivers.read(&pose)[0];
-    assert!(close(reading.twist_degrees, 120.0), "{reading:?}");
+    assert!(close(only(reading).twist_degrees, 120.0), "{reading:?}");
     assert!(close(reading.turn_degrees, -60.0), "{reading:?}");
 }
 
@@ -165,7 +190,7 @@ fn a_roll_past_a_half_turn_reads_the_short_way_round() {
     pose.locals[2].rotation = about(axis, 190.0);
     drivers.drive(&mut pose);
     let reading = &drivers.read(&pose)[0];
-    assert!(close(reading.twist_degrees, -170.0), "{reading:?}");
+    assert!(close(only(reading).twist_degrees, -170.0), "{reading:?}");
     assert!(close(reading.turn_degrees, -85.0), "{reading:?}");
     assert!(turned_by(&skeleton, &pose, "twist", axis, -85.0));
 }
@@ -188,7 +213,7 @@ fn a_swing_alone_gives_no_twist() {
         pose.locals[2].rotation = swing;
         drivers.drive(&mut pose);
         let reading = &drivers.read(&pose)[0];
-        assert!(reading.twist_degrees.abs() < 1e-3, "{reading:?}");
+        assert!(only(reading).twist_degrees.abs() < 1e-3, "{reading:?}");
         assert!(reading.turn_degrees.abs() < 1e-3, "{reading:?}");
         let (driven, rest) = (pose.locals[5], rest(&skeleton, 5));
         assert!(same_turn(driven.rotation, rest.rotation), "{driven:?}");
@@ -242,12 +267,7 @@ fn hero_twists() -> Vec<Twist> {
                 ("thigh_twist_01", "thigh", "calf", -0.5),
                 ("calf_twist_01", "foot", "foot", 0.5),
             ]
-            .map(|(driven, of, along, share)| Twist {
-                bone: bone(driven),
-                twist_of: bone(of),
-                along: bone(along),
-                share,
-            })
+            .map(|(driven, of, along, share)| twist(&bone(driven), &bone(of), &bone(along), share))
         })
         .collect()
 }
@@ -290,19 +310,19 @@ fn the_heros_wrist_twist_follows_its_hand_and_its_shoulder_twist_turns_back() {
             .unwrap_or_else(|| panic!("no reading of \"{bone}\""))
     };
     let wrist = reading("lowerarm_twist_01_l");
-    assert_eq!(wrist.twist_of, "hand_l");
+    assert_eq!(only(wrist).bone, "hand_l");
     assert!(
-        close(wrist.twist_degrees, 160.0) && close(wrist.turn_degrees, 80.0),
+        close(only(wrist).twist_degrees, 160.0) && close(wrist.turn_degrees, 80.0),
         "{wrist:?}"
     );
     let shoulder = reading("upperarm_twist_01_l");
     assert!(
-        close(shoulder.twist_degrees, 120.0) && close(shoulder.turn_degrees, -60.0),
+        close(only(shoulder).twist_degrees, 120.0) && close(shoulder.turn_degrees, -60.0),
         "{shoulder:?}"
     );
     // The bones nothing turned read no twist.
     let still = reading("calf_twist_01_r");
-    assert!(still.twist_degrees.abs() < 1e-3 && still.turn_degrees.abs() < 1e-3);
+    assert!(only(still).twist_degrees.abs() < 1e-3 && still.turn_degrees.abs() < 1e-3);
 
     // A half turn of the hand: a quarter turn of the wrist twist, whichever way the half turn
     // reads.
@@ -313,9 +333,9 @@ fn the_heros_wrist_twist_follows_its_hand_and_its_shoulder_twist_turns_back() {
     let wrist = (readings.iter())
         .find(|reading| reading.bone == "lowerarm_twist_01_l")
         .expect("the wrist twist reads");
-    assert!(close(wrist.twist_degrees.abs(), 180.0), "{wrist:?}");
+    assert!(close(only(wrist).twist_degrees.abs(), 180.0), "{wrist:?}");
     assert!(
-        close(wrist.turn_degrees, wrist.twist_degrees * 0.5),
+        close(wrist.turn_degrees, only(wrist).twist_degrees * 0.5),
         "{wrist:?}"
     );
     assert!(turned_by(

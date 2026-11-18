@@ -25,10 +25,11 @@
 //!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail
 //!   (`BoundClip::sample_bones`, which samples the far tier alone, refuses only a bone count
 //!   that is neither tier's).
-//! - `drive`: `Twist` (a near bone's share of the twist of the joint it turns with, by names)
-//!   and `Drivers`, bound to one skeleton as a clip is, which turn a whole pose's twist bones
-//!   last, before its matrices, leaving every far bone bit for bit as it was, and read back
-//!   each driven bone's angles (`DrivenReading`) for the tools.
+//! - `drive`: `Twist` (a near bone's shares of the twists of the joints it turns with, its
+//!   `TwistSource`s, by names) and `Drivers`, bound to one skeleton as a clip is, which turn a
+//!   whole pose's twist bones last, before its matrices, leaving every far bone bit for bit as
+//!   it was, and read back each driven bone's angles and each source's (`DrivenReading`,
+//!   `SourceReading`) for the tools.
 //! - `reach`: how far from its root joint any pose of a skeleton's clips can carry a vertex
 //!   (`joint_reach`, `Reach`), so a renderer can bound a posed figure without posing it.
 //! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
@@ -69,7 +70,7 @@ mod reach;
 mod skeleton;
 
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
-pub use drive::{DrivenReading, Drivers, Twist};
+pub use drive::{DrivenReading, Drivers, SourceReading, Twist, TwistSource};
 pub use error::AnimError;
 pub use gltf_parse::{glb_buffers, parse_glb, REGION_ATTRIBUTE};
 pub use gltf_read::{
