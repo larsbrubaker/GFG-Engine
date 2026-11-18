@@ -16,12 +16,15 @@
 //!   checks its bones once when it is made (parents before children, names unique, no more
 //!   than `MAX_JOINTS`, one inverse bind matrix per bone, the far tier's bones first, up to
 //!   `Skeleton::far_len`, and none of them under a near bone). Start there.
-//! - `pose`: `Pose`, every bone's local placement, and what is computed from one: two poses
-//!   blended, the bones' placements in the skeleton's space, the skin matrices, and the check
-//!   that a mesh is bound at its skeleton's rest (`check_bound_at_rest`).
+//! - `pose`: `Pose`, every bone's local placement (or the far tier's alone), and what is
+//!   computed from one: two poses blended, a pose fitted to the other tier (`Pose::fit`), the
+//!   bones' placements in the skeleton's space, the skin matrices, and the check that a mesh is
+//!   bound at its skeleton's rest (`check_bound_at_rest`).
 //! - `clip`: `Clip`, its `Track`s (which name bones, so a clip is not tied to one skeleton's
 //!   bone order) and their keyed `Channel`s; `Clip::bind` resolves the names against one
-//!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail.
+//!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail
+//!   (`BoundClip::sample_bones`, which samples the far tier alone, refuses only a bone count
+//!   that is neither tier's).
 //! - `reach`: how far from its root joint any pose of a skeleton's clips can carry a vertex
 //!   (`joint_reach`, `Reach`), so a renderer can bound a posed figure without posing it.
 //! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
@@ -38,7 +41,9 @@
 //! Rules that span the files: a bone is found by name only when a clip is bound; after that
 //! everything is by index, in the skeleton's order, where a parent always comes before its
 //! children, so one pass in order places every bone after its parent; and the far tier comes
-//! before the near, so the far tier's bones are a prefix a far figure poses alone. Everything
+//! before the near, so the far tier's bones are a prefix a far figure samples and poses alone,
+//! by the same operations in the same order as a whole pose, so its matrices are the whole
+//! pose's first `far_len()` bit for bit and a figure changing tier never jumps. Everything
 //! that fills a buffer takes it as `out` and reuses it, so sampling every frame allocates
 //! nothing once the buffers have grown. No `mul_add` (one operation order everywhere) and no
 //! `unwrap`.

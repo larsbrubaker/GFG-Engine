@@ -14,7 +14,8 @@
 //! bones `0..far_len()` are the far tier and the rest the near, and no far bone hangs under a
 //! near one. So a far figure poses and sends only that prefix, and a figure that goes near keeps
 //! the very same matrices for it. `Skeleton::new` makes every bone far; `Skeleton::tiered` names
-//! where the far tier ends, and both check the rule.
+//! where the far tier ends, and both check the rule. A pose of a skeleton holds either every
+//! bone or the far tier alone (`check_tier`, which sampling and posing both go through).
 
 use std::collections::BTreeMap;
 
@@ -442,6 +443,32 @@ impl Skeleton {
             locals: self.joints.iter().map(|joint| joint.rest).collect(),
         }
     }
+}
+
+/// Refuses, as `what` (a pose, a sample) of skeleton `skeleton`, a bone count `bones` that is
+/// neither the far tier's `far_len` nor every bone's `len`: a pose holds one tier or both, and
+/// anything between would leave some far bone unposed or some near bone half there. `what` is
+/// only asked for on a refusal, so a check every frame allocates nothing.
+pub(crate) fn check_tier(
+    skeleton: &str,
+    what: impl FnOnce() -> String,
+    bones: usize,
+    far_len: usize,
+    len: usize,
+) -> Result<(), AnimError> {
+    if bones == far_len || bones == len {
+        return Ok(());
+    }
+    let holds = if far_len == len {
+        format!("which has {len} bones, all far")
+    } else {
+        format!("whose far tier is {far_len} bones of {len}")
+    };
+    Err(AnimError(format!(
+        "{} of {bones} bones does not fit skeleton \"{skeleton}\", {holds}: a pose holds the \
+         far tier alone or every bone",
+        what()
+    )))
 }
 
 /// `joint` with its rest rotation at unit length, or why its rest cannot be a bone's.

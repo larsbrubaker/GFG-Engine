@@ -6,11 +6,17 @@
 //! A pose comes from `Skeleton::rest_pose` or from sampling a clip (`clip.rs`); the
 //! interpolation helpers here are the ones sampling uses between two keys, so a blend and a
 //! keyframe step turn a bone the same way.
+//!
+//! A pose holds every bone of its skeleton or only the far tier, the prefix `0..far_len()`
+//! (`skeleton.rs`). Everything here walks the bones in order and stops where the pose does, and
+//! no far bone hangs under a near one, so a far pose's matrices are the first `far_len()` of the
+//! whole pose's, computed in the same operations: bit for bit the same, and a figure that
+//! changes tier never jumps. `Pose::fit` turns a pose of one tier into one of the other.
 
 use glam::{Mat4, Quat, Vec3};
 
 use crate::error::AnimError;
-use crate::skeleton::{Skeleton, Transform};
+use crate::skeleton::{check_tier, Skeleton, Transform};
 
 /// Every bone's placement relative to its parent, in the skeleton's bone order.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -24,14 +30,15 @@ impl Pose {
     /// a bone never swings the long way round. `t` is held to 0..=1 (a `t` that is not a number
     /// is 0): a blend never carries a bone past either pose, so no translation or scale passes
     /// the clips' keys and the reach found from them (`reach.rs`) holds for every blend. Refuses
-    /// two poses of different bone counts.
+    /// two poses of different bone counts: of two skeletons, or of one skeleton's two tiers,
+    /// which `Pose::fit` brings to one length first.
     /// `out` is a pose of its own, never `a` or `b` (the borrows refuse it), so blending one
     /// layer over another takes two buffers used in turn.
     pub fn blend(a: &Pose, b: &Pose, t: f32, out: &mut Pose) -> Result<(), AnimError> {
         if a.locals.len() != b.locals.len() {
             return Err(AnimError(format!(
-                "cannot blend a pose of {} bones with one of {}: both must be poses of the same \
-                 skeleton",
+                "cannot blend a pose of {} bones with one of {}: they are poses of different tiers \
+                 or different skeletons; Pose::fit brings a pose of one tier to the other's length",
                 a.locals.len(),
                 b.locals.len()
             )));
@@ -44,6 +51,37 @@ impl Pose {
                 rotation: nlerp_quat(a.rotation, b.rotation, t),
                 scale: lerp_vec3(a.scale, b.scale, t),
             }));
+        Ok(())
+    }
+
+    /// This pose, of `skeleton`, made a pose of `bones` bones in place: cut to the far tier
+    /// (`Skeleton::far_len`), or grown to every bone with each near bone at its rest. A blend
+    /// whose earlier pose was taken at the other tier (a death's last pose, held as a figure
+    /// comes near) fits it first, since two poses of different lengths never blend. Refuses a
+    /// pose that does not fit `skeleton` and a `bones` that is neither tier's length. Grows the
+    /// pose's buffer at most once, so fitting every frame allocates nothing after.
+    pub fn fit(&mut self, skeleton: &Skeleton, bones: usize) -> Result<(), AnimError> {
+        check_tier(
+            skeleton.name(),
+            || format!("fitting a pose to {bones} bones: the pose"),
+            self.locals.len(),
+            skeleton.far_len(),
+            skeleton.len(),
+        )?;
+        check_tier(
+            skeleton.name(),
+            || "fitting a pose: the length asked for, a pose".to_string(),
+            bones,
+            skeleton.far_len(),
+            skeleton.len(),
+        )?;
+        let have = self.locals.len();
+        if bones <= have {
+            self.locals.truncate(bones);
+        } else {
+            let near = skeleton.joints().get(have..bones).unwrap_or_default();
+            self.locals.extend(near.iter().map(|joint| joint.rest));
+        }
         Ok(())
     }
 }
@@ -73,21 +111,20 @@ pub(crate) fn nlerp_quat(a: Quat, b: Quat, t: f32) -> Quat {
     }
 }
 
+/// Refuses a pose that holds neither every bone of `skeleton` nor its far tier alone.
 fn check_fits(skeleton: &Skeleton, pose: &Pose) -> Result<(), AnimError> {
-    if pose.locals.len() == skeleton.len() {
-        Ok(())
-    } else {
-        Err(AnimError(format!(
-            "a pose of {} bones does not fit skeleton \"{}\", which has {}",
-            pose.locals.len(),
-            skeleton.name(),
-            skeleton.len()
-        )))
-    }
+    check_tier(
+        skeleton.name(),
+        || "a pose".to_string(),
+        pose.locals.len(),
+        skeleton.far_len(),
+        skeleton.len(),
+    )
 }
 
 /// Each bone's placement in the skeleton's own space (its parent's placement times its own),
-/// into `out`, in the bones' order. The skeleton's root frame is not applied.
+/// into `out`, in the bones' order, one per bone of the pose: every bone, or the far tier alone
+/// (the file header). The skeleton's root frame is not applied.
 pub fn model_matrices(
     skeleton: &Skeleton,
     pose: &Pose,
@@ -107,9 +144,10 @@ pub fn model_matrices(
     Ok(())
 }
 
-/// The matrix each bone moves its vertices by, into `out`, in the bones' order: the root frame,
-/// times the bone's placement in the skeleton's space, times its inverse bind matrix. At the
-/// pose the mesh was bound in, every one is the root frame.
+/// The matrix each bone moves its vertices by, into `out`, in the bones' order, one per bone of
+/// the pose (every bone, or the far tier alone): the root frame, times the bone's placement in
+/// the skeleton's space, times its inverse bind matrix. At the pose the mesh was bound in, every
+/// one is the root frame.
 pub fn skin_matrices(
     skeleton: &Skeleton,
     pose: &Pose,

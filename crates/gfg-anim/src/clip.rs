@@ -2,13 +2,15 @@
 //! clip can play on any skeleton with those bones; `Clip::bind` resolves the names against one
 //! `Skeleton` (`skeleton.rs`) and checks every channel's keys, and the `BoundClip` it gives
 //! samples into a `Pose` (`pose.rs`) by index, with nothing left to fail. Between two keys a
-//! channel blends with the same helpers a pose blend uses.
+//! channel blends with the same helpers a pose blend uses. A clip samples every bone
+//! (`BoundClip::sample`) or the far tier alone (`BoundClip::sample_bones`), each far bone by the
+//! same operations either way, so a far pose is the whole pose's prefix bit for bit.
 
 use glam::{Quat, Vec3};
 
 use crate::error::AnimError;
 use crate::pose::{lerp_vec3, nlerp_quat, Pose};
-use crate::skeleton::{scale_problem, Skeleton, Transform};
+use crate::skeleton::{check_tier, scale_problem, Skeleton, Transform};
 
 /// How a channel moves between two keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -105,6 +107,8 @@ impl Clip {
         Ok(BoundClip {
             name: self.name.clone(),
             duration: self.duration,
+            skeleton: skeleton.name().to_string(),
+            far_len: skeleton.far_len(),
             rest,
             tracks,
         })
@@ -238,6 +242,10 @@ struct BoundTrack {
 pub struct BoundClip {
     name: String,
     duration: f32,
+    /// The name of the skeleton it was bound to, for a refusal.
+    skeleton: String,
+    /// How many of that skeleton's bones are its far tier (`Skeleton::far_len`).
+    far_len: usize,
     /// The skeleton's rest placements, which every bone and part with no channel keeps.
     rest: Vec<Transform>,
     tracks: Vec<BoundTrack>,
@@ -292,6 +300,30 @@ impl BoundClip {
     /// end, infinities included. A time that is not a number samples the start, and so does an
     /// infinite time on a loop, where no point in the cycle is more right than another.
     pub fn sample(&self, time: f32, looping: bool, out: &mut Pose) {
+        self.fill(time, looping, self.rest.len(), out);
+    }
+
+    /// The pose at `time` seconds, as `sample` gives it, of only the first `bones` bones of the
+    /// skeleton the clip was bound to: `bones` is that skeleton's far tier (`Skeleton::far_len`),
+    /// for a figure seen from afar, or every bone (`Skeleton::len`). The clip's tracks for bones
+    /// past them are skipped, and every bone sampled is placed exactly as `sample` places it.
+    /// Refuses any other count, naming the clip, the skeleton and both tiers' lengths.
+    pub fn sample_bones(
+        &self,
+        time: f32,
+        looping: bool,
+        bones: usize,
+        out: &mut Pose,
+    ) -> Result<(), AnimError> {
+        let what = || format!("sampling clip \"{}\" into a pose", self.name);
+        check_tier(&self.skeleton, what, bones, self.far_len, self.rest.len())?;
+        self.fill(time, looping, bones, out);
+        Ok(())
+    }
+
+    /// The pose at `time` of the first `bones` bones into `out`, `bones` no more than the
+    /// skeleton has (the callers check it).
+    fn fill(&self, time: f32, looping: bool, bones: usize, out: &mut Pose) {
         let time = if time.is_nan() || self.duration <= 0.0 {
             0.0
         } else if !looping {
@@ -302,9 +334,11 @@ impl BoundClip {
             0.0
         };
         out.locals.clear();
-        out.locals.extend_from_slice(&self.rest);
+        out.locals
+            .extend_from_slice(self.rest.get(..bones).unwrap_or(&self.rest));
         for track in &self.tracks {
-            // `bind` found every track's bone in the skeleton the rest pose came from.
+            // `bind` found every track's bone in the skeleton the rest pose came from; a bone
+            // past the pose (a near bone of a far pose) is not sampled.
             let Some(local) = out.locals.get_mut(track.joint) else {
                 continue;
             };

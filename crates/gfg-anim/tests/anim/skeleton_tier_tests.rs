@@ -2,14 +2,21 @@
 // bones first and the near after them, each tier parents first, the map from the skin's order
 // and the inverse binds following; a skin that names none reads exactly as the walk puts it; a
 // clip samples each bone by name the same after the reorder; each malformed near tier is refused
-// in words naming the skin and the bone; a skeleton made in code keeps to the same rule; and a
-// skeleton may hold up to 512 bones.
+// in words naming the skin and the bone; a skeleton made in code keeps to the same rule; a
+// skeleton may hold up to 512 bones; and a far pose (sampled, blended, turned into model and
+// skin matrices) is the whole pose's prefix bit for bit, on a skeleton made in code and on the
+// hero's 130-bone body, with `Pose::fit` between the tiers and every other bone count refused.
 
-use glam::{Mat4, Vec3};
-use xrpg_anim::{read_rig, Joint, Pose, Rig, Skeleton, GLTF_TO_GAME, MAX_JOINTS};
+use std::time::Instant;
 
-use super::joint;
+use glam::{Mat4, Quat, Vec3};
+use xrpg_anim::{
+    model_matrices, read_rig, skin_matrices, BoundClip, Clip, Interpolation, Joint, Pose, Rig,
+    Skeleton, Track, Transform, GLTF_TO_GAME, MAX_JOINTS,
+};
+
 use super::test_glb::{floats, refusal, rig, RigFile, FIRST_EXTRA};
+use super::{channel, joint, yaw};
 
 /// The tree's joints by node index: (name, children). Node 0 is the jaw and node 1 the spine,
 /// which the standard animation turns and moves; node 2 is the armature and node 9 the strip.
@@ -317,5 +324,294 @@ fn a_skeleton_holds_up_to_512_bones() {
     assert!(
         message.contains("skin \"Fan\" has 513 joints, more than the 512 a skeleton may have"),
         "{message}"
+    );
+}
+
+/// Hips, spine and head far, then a hip twist and a jaw near, each turned and placed off its
+/// parent, with inverse binds and a root frame of their own, so every matrix carries bits.
+fn posed_tiers() -> Skeleton {
+    let turned = |name: &str, parent: Option<u16>, at: Vec3, degrees: f32| Joint {
+        rest: Transform {
+            translation: at,
+            rotation: Quat::from_rotation_x(degrees.to_radians()),
+            scale: Vec3::splat(1.0 + degrees / 1000.0),
+        },
+        ..joint(name, parent, at)
+    };
+    let joints = vec![
+        turned("hips", None, Vec3::new(0.1, 0.2, 1.0), 3.0),
+        turned("spine", Some(0), Vec3::new(0.0, 0.05, 0.3), 7.0),
+        turned("head", Some(1), Vec3::new(0.0, 0.02, 0.4), -11.0),
+        turned("twist", Some(0), Vec3::new(0.15, 0.0, -0.1), 13.0),
+        turned("jaw", Some(2), Vec3::new(0.0, 0.08, 0.1), 17.0),
+    ];
+    let binds = (0..joints.len())
+        .map(|i| Mat4::from_rotation_y(0.1 * i as f32) * Mat4::from_translation(Vec3::splat(-0.3)))
+        .collect();
+    let root = GLTF_TO_GAME * Mat4::from_scale(Vec3::splat(0.97));
+    Skeleton::tiered("tiers", joints, 3, binds, root).expect("three far bones and two near")
+}
+
+/// A clip that turns and moves every bone of `posed_tiers`, far and near, `phase` apart.
+fn moving_clip(name: &str, phase: f32) -> Clip {
+    let track = |bone: &str, degrees: f32| Track {
+        joint: bone.to_string(),
+        translation: Some(channel(
+            &[
+                (0.0, Vec3::ZERO),
+                (0.6, Vec3::new(0.03, -0.02, 0.05) * phase),
+            ],
+            Interpolation::Linear,
+        )),
+        rotation: Some(channel(
+            &[(0.0, yaw(phase)), (0.4, yaw(degrees)), (1.0, yaw(-degrees))],
+            Interpolation::Linear,
+        )),
+        scale: None,
+    };
+    Clip {
+        name: name.to_string(),
+        duration: 1.0,
+        tracks: ["jaw", "spine", "twist", "head", "hips"]
+            .iter()
+            .enumerate()
+            .map(|(i, bone)| track(bone, phase * (i as f32 + 1.0)))
+            .collect(),
+    }
+}
+
+fn bits(matrices: &[Mat4]) -> Vec<[u32; 16]> {
+    (matrices.iter())
+        .map(|m| m.to_cols_array().map(f32::to_bits))
+        .collect()
+}
+
+/// Samples `clips` at each of `times`, blends the first two, and holds the far pose's locals,
+/// model matrices and skin matrices to the first `far_len` of the whole pose's, bit for bit.
+fn far_is_the_near_prefix(skeleton: &Skeleton, clips: [&BoundClip; 2], times: &[f32]) {
+    let (far, all) = (skeleton.far_len(), skeleton.len());
+    assert!(far < all, "{} has a near tier", skeleton.name());
+    let mut poses = [(); 6].map(|()| Pose::default());
+    let [far_a, far_b, near_a, near_b, far_blend, near_blend] = &mut poses;
+    let (mut far_out, mut near_out) = (Vec::new(), Vec::new());
+    for &time in times {
+        clips[0]
+            .sample_bones(time, true, far, far_a)
+            .expect("far a");
+        clips[1]
+            .sample_bones(time * 0.7, true, far, far_b)
+            .expect("far b");
+        clips[0]
+            .sample_bones(time, true, all, near_a)
+            .expect("near a");
+        clips[1].sample(time * 0.7, true, near_b);
+        assert_eq!(far_a.locals.len(), far);
+        assert_eq!(
+            far_a.locals[..],
+            near_a.locals[..far],
+            "sampled at {time} s"
+        );
+        assert_eq!(
+            far_b.locals[..],
+            near_b.locals[..far],
+            "sampled at {time} s"
+        );
+        Pose::blend(far_a, far_b, 0.35, far_blend).expect("far blend");
+        Pose::blend(near_a, near_b, 0.35, near_blend).expect("near blend");
+        for (far_pose, near_pose) in [(&*far_a, &*near_a), (&*far_blend, &*near_blend)] {
+            model_matrices(skeleton, far_pose, &mut far_out).expect("far model");
+            model_matrices(skeleton, near_pose, &mut near_out).expect("near model");
+            assert_eq!(far_out.len(), far);
+            assert_eq!(bits(&far_out), bits(&near_out[..far]), "model at {time} s");
+            skin_matrices(skeleton, far_pose, &mut far_out).expect("far skin");
+            skin_matrices(skeleton, near_pose, &mut near_out).expect("near skin");
+            assert_eq!(bits(&far_out), bits(&near_out[..far]), "skin at {time} s");
+        }
+    }
+}
+
+const TIMES: [f32; 6] = [0.0, 0.13, 0.37, 0.5, 0.81, 2.6];
+
+#[test]
+fn a_far_pose_is_the_whole_poses_prefix_bit_for_bit() {
+    let skeleton = posed_tiers();
+    let a = moving_clip("sway", 9.0)
+        .bind(&skeleton)
+        .expect("sway binds");
+    let b = moving_clip("lean", -23.0)
+        .bind(&skeleton)
+        .expect("lean binds");
+    far_is_the_near_prefix(&skeleton, [&a, &b], &TIMES);
+    // The near bones move too, so the whole pose is more than its far prefix at rest.
+    let mut pose = Pose::default();
+    a.sample(0.37, true, &mut pose);
+    let rest = skeleton.rest_pose();
+    assert_ne!(pose.locals[3..], rest.locals[3..]);
+}
+
+/// The hero's body, its 130 bones in two tiers, and its clips bound to it.
+fn hero() -> (Skeleton, Vec<BoundClip>) {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/meshes/body_human_heavy.glb"
+    );
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let rig = read_rig(&bytes).expect("the hero reads").expect("a skin");
+    let clips = (rig.clips.iter())
+        .map(|clip| clip.bind(&rig.skeleton).expect("binds"))
+        .collect();
+    (rig.skeleton, clips)
+}
+
+#[test]
+fn the_heros_far_pose_is_its_whole_poses_prefix_bit_for_bit() {
+    let (skeleton, clips) = hero();
+    assert_eq!((skeleton.far_len(), skeleton.len()), (63, 130));
+    let clip = |name: &str| {
+        (clips.iter())
+            .find(|clip| clip.name() == name)
+            .unwrap_or_else(|| panic!("the hero has no clip \"{name}\""))
+    };
+    far_is_the_near_prefix(&skeleton, [clip("walk"), clip("run")], &TIMES);
+    far_is_the_near_prefix(&skeleton, [clip("idle"), clip("armed")], &TIMES);
+}
+
+#[test]
+fn fit_grows_a_far_pose_with_near_bones_at_rest_and_cuts_a_whole_one() {
+    let skeleton = posed_tiers();
+    let clip = moving_clip("sway", 9.0).bind(&skeleton).expect("binds");
+    let (mut far, mut all) = (Pose::default(), Pose::default());
+    clip.sample_bones(0.5, false, 3, &mut far).expect("far");
+    clip.sample(0.5, false, &mut all);
+
+    let mut grown = far.clone();
+    grown.fit(&skeleton, 5).expect("grows to every bone");
+    let rest = skeleton.rest_pose();
+    assert_eq!(grown.locals[..3], far.locals[..]);
+    assert_eq!(grown.locals[3..], rest.locals[3..]);
+    // A grown pose blends with a whole one: a far death's last pose eased into a near clip.
+    Pose::blend(&grown, &all, 0.5, &mut Pose::default()).expect("same length");
+
+    let mut cut = all.clone();
+    cut.fit(&skeleton, 3).expect("cuts to the far tier");
+    assert_eq!(cut, far);
+    // Fitting to the length a pose already has changes nothing.
+    for (pose, bones) in [(&far, 3), (&all, 5)] {
+        let mut same = pose.clone();
+        same.fit(&skeleton, bones).expect("fits");
+        assert_eq!(&same, pose);
+    }
+
+    for bones in [0, 2, 4, 6] {
+        let message = cut
+            .fit(&skeleton, bones)
+            .expect_err("neither tier")
+            .to_string();
+        assert!(
+            message.contains(&format!(
+                "fitting a pose: the length asked for, a pose of {bones} bones does not fit \
+                 skeleton \"tiers\", whose far tier is 3 bones of 5"
+            )),
+            "{message}"
+        );
+    }
+    let mut misfit = Pose {
+        locals: rest.locals[..4].to_vec(),
+    };
+    let message = misfit.fit(&skeleton, 5).expect_err("4 bones").to_string();
+    assert!(
+        message.contains(
+            "fitting a pose to 5 bones: the pose of 4 bones does not fit skeleton \"tiers\", \
+             whose far tier is 3 bones of 5"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_bone_count_of_neither_tier_is_refused_sampling_posing_and_blending() {
+    let skeleton = posed_tiers();
+    let clip = moving_clip("sway", 9.0).bind(&skeleton).expect("binds");
+    let mut pose = Pose::default();
+    for bones in [0, 1, 4, 6] {
+        let message = (clip.sample_bones(0.2, true, bones, &mut pose))
+            .expect_err("neither tier")
+            .to_string();
+        assert!(
+            message.contains(&format!(
+                "sampling clip \"sway\" into a pose of {bones} bones does not fit skeleton \
+                 \"tiers\", whose far tier is 3 bones of 5"
+            )),
+            "{message}"
+        );
+    }
+    let rest = skeleton.rest_pose();
+    let mut out = Vec::new();
+    for bones in [1, 4] {
+        let short = Pose {
+            locals: rest.locals[..bones].to_vec(),
+        };
+        for result in [
+            model_matrices(&skeleton, &short, &mut out),
+            skin_matrices(&skeleton, &short, &mut out),
+        ] {
+            let message = result.expect_err("neither tier").to_string();
+            assert!(
+                message.contains(&format!("a pose of {bones} bones does not fit")),
+                "{message}"
+            );
+        }
+    }
+    // An all-far skeleton names its one tier.
+    let arm = super::arm();
+    let message = (model_matrices(&arm, &Pose::default(), &mut out))
+        .expect_err("no bones")
+        .to_string();
+    assert!(message.contains("which has 3 bones, all far"), "{message}");
+
+    let mut far = Pose::default();
+    clip.sample_bones(0.2, true, 3, &mut far).expect("far");
+    clip.sample(0.2, true, &mut pose);
+    let message = (Pose::blend(&far, &pose, 0.5, &mut Pose::default()))
+        .expect_err("3 bones with 5")
+        .to_string();
+    assert!(
+        message.contains(
+            "cannot blend a pose of 3 bones with one of 5: they are poses of different tiers or \
+             different skeletons; Pose::fit brings a pose of one tier to the other's length"
+        ),
+        "{message}"
+    );
+}
+
+/// How long sampling a clip and posing its skin matrices takes the hero at each tier, printed
+/// (run with `--nocapture`): a measure, not a bound, since a loaded machine slows either run,
+/// so what it holds is that each tier poses its own number of bones.
+#[test]
+fn the_heros_far_and_whole_tiers_are_timed() {
+    let (skeleton, clips) = hero();
+    let walk = (clips.iter())
+        .find(|clip| clip.name() == "walk")
+        .expect("walk");
+    let (mut pose, mut out) = (Pose::default(), Vec::new());
+    const ROUNDS: u32 = 4000;
+    let mut measure = |bones: usize| {
+        let start = Instant::now();
+        for round in 0..ROUNDS {
+            let time = round as f32 * 0.004;
+            walk.sample_bones(time, true, bones, &mut pose)
+                .expect("samples");
+            skin_matrices(&skeleton, &pose, &mut out).expect("poses");
+        }
+        assert_eq!(out.len(), bones);
+        start.elapsed() / ROUNDS
+    };
+    // Once each to warm the buffers and caches, then measured.
+    let _ = (measure(skeleton.len()), measure(skeleton.far_len()));
+    let (all, far) = (measure(skeleton.len()), measure(skeleton.far_len()));
+    println!(
+        "the hero's walk sampled and posed: {far:?} at {} far bones, {all:?} at all {}",
+        skeleton.far_len(),
+        skeleton.len()
     );
 }
