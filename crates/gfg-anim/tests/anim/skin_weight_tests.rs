@@ -1,10 +1,12 @@
 // A skinned primitive's bones and weights, read per vertex by the one reader the renderer's
 // loader and the art bake share: the rigged strip's come back in the skeleton's bone order with
 // weights summing to one, even when the file's weights are so large their sum would overflow a
-// float; and every attribute the skinning cannot trust is refused in words that name it, never
-// read wrong and never a panic: more than four bones, a missing one, the wrong shape, type or
-// normalisation, sparse storage, the wrong count, a view whose stride is shorter than an item, a
-// bone past the skin, and weights that are not a number, negative or all zero.
+// float, and up to eight bones a vertex read in the skeleton's order, packed to the front
+// whatever slots the file left empty between them; and every attribute the skinning cannot
+// trust is refused in words that name it, never read wrong and never a panic: more than eight
+// bones, a second set of four without its bones or weights, a missing one, the wrong shape, type
+// or normalisation, sparse storage, the wrong count, a view whose stride is shorter than an
+// item, a bone past the skin, and weights that are not a number, negative or all zero.
 
 use xrpg_anim::{glb_buffers, parse_glb, read_rig_from, read_skin_weights, AnimError, BoneWeights};
 
@@ -71,7 +73,7 @@ fn the_strips_bones_come_in_the_skeletons_order_with_weights_summing_to_one() {
     let bones: Vec<u16> = read.iter().map(|(joints, _)| joints[0]).collect();
     assert_eq!(bones, [0, 0, 1, 0, 1, 1]);
     for (_, weights) in &read {
-        assert_eq!(*weights, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(*weights, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
     }
 }
 
@@ -86,21 +88,157 @@ fn weights_too_large_to_sum_in_a_float_still_share_the_vertex() {
         1,
     )
     .expect("the weights read");
-    assert_eq!(read[0].1, [0.5, 0.5, 0.0, 0.0]);
+    assert_eq!(read[0].1, [0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+}
+
+/// Six vertices' bones as an extra `u8` accessor, the first vertex's `first` and the rest bone 0.
+fn bones_with_first(first: [u8; 4]) -> (Vec<u8>, String) {
+    let mut values = first.to_vec();
+    values.extend([0u8; 4].repeat(VERTICES - 1));
+    (
+        values,
+        r#""componentType":5121,"count":6,"type":"VEC4""#.to_string(),
+    )
+}
+
+/// Six vertices' weights as an extra float accessor, the first vertex's `first` and the rest
+/// zero.
+fn weights_after_first(first: [f32; 4]) -> (Vec<u8>, String) {
+    let mut values: Vec<f32> = first.to_vec();
+    values.extend([0.0; 4].repeat(VERTICES - 1));
+    (
+        floats(&values),
+        r#""componentType":5126,"count":6,"type":"VEC4""#.to_string(),
+    )
+}
+
+/// The strip's attributes with all eight bones and weights its own: `JOINTS_0`, `WEIGHTS_0`,
+/// `JOINTS_1`, `WEIGHTS_1` the first four extra accessors.
+fn eight_bones() -> String {
+    let (j0, w0, j1, w1) = (
+        FIRST_EXTRA,
+        FIRST_EXTRA + 1,
+        FIRST_EXTRA + 2,
+        FIRST_EXTRA + 3,
+    );
+    format!(
+        r#""POSITION":{POSITIONS},"JOINTS_0":{j0},"WEIGHTS_0":{w0},"JOINTS_1":{j1},"WEIGHTS_1":{w1}"#
+    )
 }
 
 #[test]
-fn more_than_four_bones_on_a_vertex_are_refused() {
+fn eight_bones_on_a_vertex_come_in_the_skeletons_order_summing_to_one() {
+    // The skin lists the forearm first and the skeleton the upper arm, so the file's bone 0 is
+    // the skeleton's 1 and its 1 the skeleton's 0, in both sets of four.
+    let extra = vec![
+        bones_with_first([0, 1, 0, 1]),
+        weights_with_first([1.0, 1.0, 1.0, 1.0]),
+        bones_with_first([1, 0, 1, 0]),
+        weights_after_first([1.0, 1.0, 1.0, 2.0]),
+    ];
+    let read = read_bytes(&with_mesh(&eight_bones(), extra).glb(), 1).expect("eight bones read");
+    assert_eq!(read[0].0, [1, 0, 1, 0, 0, 1, 0, 1]);
+    let file = [1.0f64, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0];
+    assert_eq!(read[0].1, file.map(|w| (w / 9.0) as f32));
+    let sum: f64 = read[0].1.iter().map(|&w| f64::from(w)).sum();
+    assert!((sum - 1.0).abs() < 1e-6, "{sum}");
+    // The other vertices have one bone, in the first set; the second set's zero weights read
+    // as bone 0.
+    assert_eq!(
+        read[1],
+        (
+            [1, 0, 0, 0, 0, 0, 0, 0],
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        )
+    );
+}
+
+#[test]
+fn bones_with_gaps_across_both_sets_are_packed_to_the_front_in_the_files_order() {
+    // Three bones in slots 1, 3 and 4 of the file: they come back in slots 0, 1 and 2, the
+    // skin's 0 and 1 taken to the skeleton's 1 and 0.
+    let extra = vec![
+        bones_with_first([0, 1, 0, 0]),
+        weights_with_first([0.0, 1.0, 0.0, 2.0]),
+        bones_with_first([0, 0, 0, 0]),
+        weights_after_first([1.0, 0.0, 0.0, 0.0]),
+    ];
+    let read = read_bytes(&with_mesh(&eight_bones(), extra).glb(), 1).expect("the bones read");
+    assert_eq!(read[0].0, [0, 1, 1, 0, 0, 0, 0, 0]);
+    let file = [1.0f64, 2.0, 1.0].map(|w| (w / 4.0) as f32);
+    assert_eq!(
+        read[0].1,
+        [file[0], file[1], file[2], 0.0, 0.0, 0.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn more_than_eight_bones_on_a_vertex_are_refused() {
+    for third in ["JOINTS_2", "WEIGHTS_2"] {
+        let said = refused_with(
+            &format!(r#"{},"{third}":{WEIGHTS}"#, eight_bones()),
+            vec![
+                bones_with_first([0, 1, 0, 1]),
+                weights_with_first([1.0, 1.0, 1.0, 1.0]),
+                bones_with_first([1, 0, 1, 0]),
+                weights_after_first([1.0, 1.0, 1.0, 2.0]),
+            ],
+        );
+        assert!(
+            said.contains(third) && said.contains("at most eight"),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn a_second_set_of_bones_without_its_weights_or_weights_without_bones_is_refused() {
     let said = refused_with(
         &format!(
-            r#""POSITION":{POSITIONS},"JOINTS_0":{JOINTS},"WEIGHTS_0":{WEIGHTS},"JOINTS_1":{JOINTS},"WEIGHTS_1":{WEIGHTS}"#
+            r#""POSITION":{POSITIONS},"JOINTS_0":{JOINTS},"WEIGHTS_0":{WEIGHTS},"JOINTS_1":{JOINTS}"#
         ),
         Vec::new(),
     );
-    assert!(
-        said.contains("JOINTS_1") && said.contains("at most four"),
-        "{said}"
+    assert!(said.contains("JOINTS_1 but no WEIGHTS_1"), "{said}");
+    let said = refused_with(
+        &format!(
+            r#""POSITION":{POSITIONS},"JOINTS_0":{JOINTS},"WEIGHTS_0":{WEIGHTS},"WEIGHTS_1":{WEIGHTS}"#
+        ),
+        Vec::new(),
     );
+    assert!(said.contains("WEIGHTS_1 but no JOINTS_1"), "{said}");
+}
+
+#[test]
+fn a_second_set_the_skinning_cannot_trust_is_refused_by_its_name() {
+    // Bones that are floats, in the second set.
+    let said = refused_with(
+        &format!(
+            r#""POSITION":{POSITIONS},"JOINTS_0":{JOINTS},"WEIGHTS_0":{WEIGHTS},"JOINTS_1":{WEIGHTS},"WEIGHTS_1":{WEIGHTS}"#
+        ),
+        Vec::new(),
+    );
+    assert!(said.contains("JOINTS_1") && said.contains("F32"), "{said}");
+    // A negative weight among the fifth to eighth.
+    let said = refused_with(
+        &format!(
+            r#""POSITION":{POSITIONS},"JOINTS_0":{JOINTS},"WEIGHTS_0":{WEIGHTS},"JOINTS_1":{JOINTS},"WEIGHTS_1":{FIRST_EXTRA}"#
+        ),
+        vec![weights_after_first([0.0, -1.0, 0.0, 0.0])],
+    );
+    assert!(said.contains("vertex 0") && said.contains("-1"), "{said}");
+    // A fifth bone past the skin's two.
+    let (j1, w1) = (FIRST_EXTRA, FIRST_EXTRA + 1);
+    let said = refused_with(
+        &format!(
+            r#""POSITION":{POSITIONS},"JOINTS_0":{JOINTS},"WEIGHTS_0":{WEIGHTS},"JOINTS_1":{j1},"WEIGHTS_1":{w1}"#
+        ),
+        vec![
+            bones_with_first([7, 0, 0, 0]),
+            weights_after_first([1.0, 0.0, 0.0, 0.0]),
+        ],
+    );
+    assert!(said.contains("names bone 7"), "{said}");
 }
 
 #[test]
