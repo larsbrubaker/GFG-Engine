@@ -27,7 +27,7 @@
 //! The mesh answers where a walker stands with no search: which polygons of a sheet hold a point
 //! (`polygons_containing`, exact, testing only the polygons of the point's cell of a grid,
 //! `locate`) and the point of the mesh, or of one region or one sheet, nearest another
-//! (`nearest_point`, `nearest_point_in_region`, `nearest_point_on_sheet`), so a holder can test standing and put a walker back on the mesh
+//! (`nearest_point`, `nearest_point_in_region`, `nearest_point_on_sheet`, and of one polygon `nearest_point_of_polygon`), so a holder can test standing and put a walker back on the mesh
 //! without building a `MeshSearch`.
 //!
 //! A mesh carries its route search's setup (`nav_search::SearchSetup`: its fans and the corners
@@ -289,30 +289,63 @@ impl NavMesh {
                 offer(target, on);
                 continue;
             }
-            for i in 0..polygon.corners.len() {
-                let (a, b) = (self.corner(index, i), self.corner(index, i + 1));
-                offer(a, on);
-                // Coordinates below 2^31 (`nav_triangulate::LARGEST_COORDINATE`) keep these in 128 bits.
-                let (ex, ey) = (b.x as i128 - a.x as i128, b.y as i128 - a.y as i128);
-                let length2 = ex * ex + ey * ey;
-                let along =
-                    (target.x as i128 - a.x as i128) * ex + (target.y as i128 - a.y as i128) * ey;
-                if length2 == 0 || along <= 0 || along >= length2 {
-                    continue;
-                }
-                let (fx, fy) = (
-                    a.x as i128 + (ex * along).div_euclid(length2),
-                    a.y as i128 + (ey * along).div_euclid(length2),
-                );
-                for (x, y) in [(fx, fy), (fx + 1, fy), (fx, fy + 1), (fx + 1, fy + 1)] {
-                    let candidate = Point::new(x as i64, y as i64);
-                    if self.contains(index, candidate) {
-                        offer(candidate, on);
-                    }
+            self.offer_edge_points(index, target, &mut |candidate| offer(candidate, on));
+        }
+        best.map(|(_, _, point, on)| (point, on))
+    }
+
+    /// The point of `polygon` nearest `target` in plan, on whole numbers, found as
+    /// [`NavMesh::nearest_point_in_region`] finds one but in that polygon alone, the lower point
+    /// of equals: `target` itself when the polygon holds it. What a holder that weighs each
+    /// polygon's nearest point by more than plan distance (a height) asks. None for a polygon the
+    /// mesh does not have.
+    pub fn nearest_point_of_polygon(&self, polygon: usize, target: Point) -> Option<Point> {
+        if polygon >= self.polygons.len() {
+            return None;
+        }
+        if self.contains(polygon, target) {
+            return Some(target);
+        }
+        let mut best: Option<(i128, Point)> = None;
+        self.offer_edge_points(polygon, target, &mut |candidate| {
+            let (dx, dy) = (
+                candidate.x as i128 - target.x as i128,
+                candidate.y as i128 - target.y as i128,
+            );
+            let key = (dx * dx + dy * dy, candidate);
+            if best.is_none_or(|b| key < b) {
+                best = Some(key);
+            }
+        });
+        best.map(|(_, point)| point)
+    }
+
+    /// Offers every point of `index`'s outline that may be nearest `target` (which it does not
+    /// hold): each corner, and the foot of `target` on each edge rounded to the whole-number
+    /// points round it that the polygon holds.
+    fn offer_edge_points(&self, index: usize, target: Point, offer: &mut impl FnMut(Point)) {
+        for i in 0..self.polygons[index].corners.len() {
+            let (a, b) = (self.corner(index, i), self.corner(index, i + 1));
+            offer(a);
+            // Coordinates below 2^31 (`nav_triangulate::LARGEST_COORDINATE`) keep these in 128 bits.
+            let (ex, ey) = (b.x as i128 - a.x as i128, b.y as i128 - a.y as i128);
+            let length2 = ex * ex + ey * ey;
+            let along =
+                (target.x as i128 - a.x as i128) * ex + (target.y as i128 - a.y as i128) * ey;
+            if length2 == 0 || along <= 0 || along >= length2 {
+                continue;
+            }
+            let (fx, fy) = (
+                a.x as i128 + (ex * along).div_euclid(length2),
+                a.y as i128 + (ey * along).div_euclid(length2),
+            );
+            for (x, y) in [(fx, fy), (fx + 1, fy), (fx, fy + 1), (fx + 1, fy + 1)] {
+                let candidate = Point::new(x as i64, y as i64);
+                if self.contains(index, candidate) {
+                    offer(candidate);
                 }
             }
         }
-        best.map(|(_, _, point, on)| (point, on))
     }
 }
 
