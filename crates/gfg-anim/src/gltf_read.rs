@@ -21,7 +21,8 @@
 //! relative to a parent inside the frame the root turns.
 //!
 //! The skeleton lists the joints parents first (a walk down from the root joint, children in
-//! file order), which need not be the skin's order; `Rig::joint_remap` takes a vertex's
+//! file order), the far tier before the near where the skin's extras name a near tier
+//! (`gltf_skin.rs`), which need not be the skin's order; `Rig::joint_remap` takes a vertex's
 //! `JOINTS_0` index (the skin's order) to the skeleton's.
 //!
 //! The reading is split by what is read: `gltf_parse.rs` parses the file and checks it whole,
@@ -114,9 +115,10 @@ pub fn read_rig_from(
         .into_iter()
         .map(|bind| bind * GAME_TO_GLTF)
         .collect();
-    let skeleton = Skeleton::new(
+    let skeleton = Skeleton::tiered(
         layout.name.clone(),
         joints,
+        layout.far_len,
         inverse_bind,
         GLTF_TO_GAME * layout.armature_matrix(),
     )?;

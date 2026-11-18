@@ -14,7 +14,8 @@
 //! - `error`: `AnimError`, a refusal in words that name the bone and the clip.
 //! - `skeleton`: `Transform` (translation, rotation, scale), `Joint` and `Skeleton`, which
 //!   checks its bones once when it is made (parents before children, names unique, no more
-//!   than `MAX_JOINTS`, one inverse bind matrix per bone). Start there.
+//!   than `MAX_JOINTS`, one inverse bind matrix per bone, the far tier's bones first, up to
+//!   `Skeleton::far_len`, and none of them under a near bone). Start there.
 //! - `pose`: `Pose`, every bone's local placement, and what is computed from one: two poses
 //!   blended, the bones' placements in the skeleton's space, the skin matrices, and the check
 //!   that a mesh is bound at its skeleton's rest (`check_bound_at_rest`).
@@ -36,9 +37,11 @@
 //!
 //! Rules that span the files: a bone is found by name only when a clip is bound; after that
 //! everything is by index, in the skeleton's order, where a parent always comes before its
-//! children, so one pass in order places every bone after its parent. Everything that fills a
-//! buffer takes it as `out` and reuses it, so sampling every frame allocates nothing once the
-//! buffers have grown. No `mul_add` (one operation order everywhere) and no `unwrap`.
+//! children, so one pass in order places every bone after its parent; and the far tier comes
+//! before the near, so the far tier's bones are a prefix a far figure poses alone. Everything
+//! that fills a buffer takes it as `out` and reuses it, so sampling every frame allocates
+//! nothing once the buffers have grown. No `mul_add` (one operation order everywhere) and no
+//! `unwrap`.
 
 mod clip;
 mod error;

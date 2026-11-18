@@ -4,13 +4,21 @@
 //! the skeleton's; it finds the nodes above the root joint (the armature, whose transform the
 //! skeleton's root frame carries) and the skeleton's name: the skin's, else the armature's.
 //!
+//! The skin's extras may name its near tier (`skeleton.rs`'s header): `{"near": ["JawBone",
+//! ...]}`, the names of the joints a figure seen close poses and one seen from afar does not.
+//! The far joints then come first, in the walk's order, and the near after them, in the walk's
+//! order too, so each tier lists its parents first. A skin with no extras, or no `near` in them,
+//! is all far and laid out exactly as the walk puts it.
+//!
 //! What it refuses, naming the skin and the node: two skins in one file, a skin with no joints
 //! or more than `MAX_JOINTS`, a joint with no name or a repeated name, more than one root joint
 //! (saying that a second root often holds a vertex bound to no bone), a joint under a node that
 //! is not a joint, joints not all beneath the root joint, nodes that loop, a skin with no name
 //! above an armature with none, a joint's rest placement that is not finite, has a negative or
 //! uneven scale, or is a matrix with a shear, and inverse binds that are not one 4×4 float
-//! matrix per joint (`check_accessor`).
+//! matrix per joint (`check_accessor`). Of the near tier: extras that are not a JSON object, a
+//! `near` that is not a list of names, a name the skin has no joint for or names twice, the root
+//! joint named near, and a far joint whose parent is near.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -63,8 +71,11 @@ pub(crate) struct SkinLayout<'a> {
     pub(crate) label: String,
     /// The skeleton's name.
     pub(crate) name: String,
-    /// The joints parents first, each with its parent's index in this list.
+    /// The joints parents first, each with its parent's index in this list: the far tier,
+    /// then the near.
     pub(crate) order: Vec<(gltf::Node<'a>, Option<u16>)>,
+    /// How many of `order`'s joints are the far tier, the first ones.
+    pub(crate) far_len: usize,
     /// For each skeleton joint, its index in the skin's list.
     pub(crate) file_index: Vec<usize>,
     /// For each joint in the skin's list, its index in the skeleton.
@@ -211,6 +222,8 @@ impl<'a> SkinLayout<'a> {
                 node_name(&root)?
             )));
         }
+        let near = near_of(skin, &label, &names)?;
+        let (order, far_len) = far_first(order, &near, &label)?;
         let mut remap = vec![0u16; listed.len()];
         let mut file_index = Vec::with_capacity(order.len());
         for (index, (node, _)) in order.iter().enumerate() {
@@ -237,6 +250,7 @@ impl<'a> SkinLayout<'a> {
             label,
             name,
             order,
+            far_len,
             file_index,
             remap,
             joint_nodes: file_of.into_keys().collect(),
@@ -304,6 +318,115 @@ impl<'a> SkinLayout<'a> {
             })
             .collect()
     }
+}
+
+/// Joints in a skeleton's order, each with its parent's index in that order.
+type Ordered<'a> = Vec<(gltf::Node<'a>, Option<u16>)>;
+
+/// The nodes the skin's extras name as its near tier (`{"near": [names]}`), by node index; none
+/// when the skin has no extras or no `near`. `names` is each joint's name to its index in the
+/// skin's list.
+fn near_of(
+    skin: &gltf::Skin,
+    label: &str,
+    names: &BTreeMap<&str, usize>,
+) -> Result<BTreeSet<usize>, AnimError> {
+    let mut near = BTreeSet::new();
+    let Some(raw) = skin.extras() else {
+        return Ok(near);
+    };
+    let extras: gltf::json::Value = gltf::json::deserialize::from_str(raw.get())
+        .map_err(|e| AnimError(format!("{label}: its extras do not read: {e}")))?;
+    let Some(fields) = extras.as_object() else {
+        return Err(AnimError(format!(
+            "{label}: its extras are {extras}, not an object"
+        )));
+    };
+    let Some(listed) = fields.get("near") else {
+        return Ok(near);
+    };
+    let Some(listed) = listed.as_array() else {
+        return Err(AnimError(format!(
+            "{label}: its extras' near is {listed}, not a list of the near tier's joint names"
+        )));
+    };
+    let joints: Vec<gltf::Node> = skin.joints().collect();
+    for entry in listed {
+        let Some(name) = entry.as_str() else {
+            return Err(AnimError(format!(
+                "{label}: its extras' near holds {entry}, not a joint's name"
+            )));
+        };
+        let node = names
+            .get(name)
+            .and_then(|&file| joints.get(file))
+            .ok_or_else(|| {
+                AnimError(format!(
+                    "{label}: its extras' near names \"{name}\", but the skin has no joint of \
+                     that name"
+                ))
+            })?;
+        if !near.insert(node.index()) {
+            return Err(AnimError(format!(
+                "{label}: its extras' near names \"{name}\" twice"
+            )));
+        }
+    }
+    Ok(near)
+}
+
+/// The walk's `order` (parents first, each with its parent's index in it) with the far joints
+/// first and the `near` nodes after them, each tier keeping the walk's order, and how many are
+/// far. Refuses a near root joint and a far joint whose parent is near, naming both.
+fn far_first<'a>(
+    order: Ordered<'a>,
+    near: &BTreeSet<usize>,
+    label: &str,
+) -> Result<(Ordered<'a>, usize), AnimError> {
+    let is_near = |node: &gltf::Node| near.contains(&node.index());
+    for (node, parent) in &order {
+        if parent.is_none() && is_near(node) {
+            return Err(AnimError(format!(
+                "{label}: its extras' near names the root joint \"{}\": a far figure is posed \
+                 by its far joints alone, so the root joint is far",
+                node_name(node)?
+            )));
+        }
+        let parent = parent.and_then(|p| order.get(usize::from(p)));
+        if let Some((parent, _)) = parent.filter(|(p, _)| !is_near(node) && is_near(p)) {
+            return Err(AnimError(format!(
+                "{label}: far joint \"{}\" hangs under near joint \"{}\": a far figure does \
+                 not pose its near joints, so name \"{}\" in the extras' near too, or move it \
+                 under a far joint",
+                node_name(node)?,
+                node_name(parent)?,
+                node_name(node)?
+            )));
+        }
+    }
+    let far_len = order.iter().filter(|(node, _)| !is_near(node)).count();
+    // Each joint's place in the new order: the far ones counted from 0, the near from far_len.
+    let mut placed = Vec::with_capacity(order.len());
+    let (mut far, mut near_at) = (0usize, far_len);
+    for (node, _) in &order {
+        let at = if is_near(node) {
+            &mut near_at
+        } else {
+            &mut far
+        };
+        placed.push(
+            u16::try_from(*at).map_err(|_| AnimError(format!("{label} has too many joints")))?,
+        );
+        *at += 1;
+    }
+    let mut tiered: Vec<Option<(gltf::Node<'a>, Option<u16>)>> = vec![None; order.len()];
+    for ((node, parent), &at) in order.into_iter().zip(&placed) {
+        let parent = parent.and_then(|p| placed.get(usize::from(p)).copied());
+        if let Some(slot) = tiered.get_mut(usize::from(at)) {
+            *slot = Some((node, parent));
+        }
+    }
+    Ok((tiered.into_iter().flatten().collect(), far_len))
 }
 
 /// A node's transform relative to its parent, as a matrix.

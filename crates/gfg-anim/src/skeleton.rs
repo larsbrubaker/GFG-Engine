@@ -7,6 +7,14 @@
 //! made of at rest stay far inside what an `f32` holds (`skin_out_of_reach`), and
 //! every rest is finite, turned by a unit rotation and scaled the same along every axis, never
 //! negatively, however the skeleton was made (in code or read from a file).
+//!
+//! The bones are in two tiers (Docs/Technical/SKELETONS.md, "One skeleton, in layers"): the far
+//! tier, the bones every clip may key and a figure seen from afar is posed by, and the near tier
+//! (twists, helpers, the face), posed only on a figure seen close. The far bones come first:
+//! bones `0..far_len()` are the far tier and the rest the near, and no far bone hangs under a
+//! near one. So a far figure poses and sends only that prefix, and a figure that goes near keeps
+//! the very same matrices for it. `Skeleton::new` makes every bone far; `Skeleton::tiered` names
+//! where the far tier ends, and both check the rule.
 
 use std::collections::BTreeMap;
 
@@ -15,9 +23,10 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 use crate::error::AnimError;
 use crate::pose::Pose;
 
-/// The most bones one skeleton may have. A bone's parent is a `u16`, and a skinned vertex names
-/// its bones by index, so the count is bounded where the renderer's buffers are sized.
-pub const MAX_JOINTS: usize = 256;
+/// The most bones one skeleton may have: room for a near tier with a full face and loose things
+/// (a cloak, long hair) beside the far tier. A bone's parent and a skinned vertex's bones are
+/// `u16`s, which hold far more; the renderer's palette is a storage buffer of any length.
+pub const MAX_JOINTS: usize = 512;
 
 /// How far a bone's scale may differ between its axes and still count as one scale.
 pub(crate) const UNIFORM_SCALE_TOLERANCE: f32 = 1e-4;
@@ -123,6 +132,7 @@ pub struct Joint {
 pub struct Skeleton {
     name: String,
     joints: Vec<Joint>,
+    far_len: usize,
     inverse_bind: Vec<Mat4>,
     root: Mat4,
 }
@@ -136,10 +146,27 @@ impl Skeleton {
     /// the way to a skin matrix at rest that could grow past what an `f32` holds
     /// (`skin_out_of_reach`), and a rest placement that is not
     /// finite, whose rotation has no usable length, or whose scale is negative or uneven
-    /// (`scale_problem`). Each rest rotation is kept at unit length.
+    /// (`scale_problem`). Each rest rotation is kept at unit length. Every bone is in the far
+    /// tier (`Skeleton::tiered` makes one with a near tier).
     pub fn new(
         name: impl Into<String>,
         joints: Vec<Joint>,
+        inverse_bind: Vec<Mat4>,
+        root: Mat4,
+    ) -> Result<Skeleton, AnimError> {
+        let far_len = joints.len();
+        Skeleton::tiered(name, joints, far_len, inverse_bind, root)
+    }
+
+    /// A skeleton as `Skeleton::new` makes one, whose first `far_len` bones are the far tier and
+    /// the rest the near (see the file header). Refuses as `new` does, and also a `far_len` past
+    /// the bone count, a root bone in the near tier (a far figure would then pose nothing under
+    /// it) and a far bone whose parent is near, naming both bones: a far figure does not pose its
+    /// near bones, so a far bone under one would have no placement.
+    pub fn tiered(
+        name: impl Into<String>,
+        joints: Vec<Joint>,
+        far_len: usize,
         inverse_bind: Vec<Mat4>,
         root: Mat4,
     ) -> Result<Skeleton, AnimError> {
@@ -191,6 +218,13 @@ impl Skeleton {
                 joint.name
             )));
         }
+        if far_len > joints.len() {
+            return Err(AnimError(format!(
+                "skeleton \"{name}\" has {} bones, fewer than the {far_len} its far tier is said \
+                 to hold",
+                joints.len()
+            )));
+        }
         let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
         for (index, joint) in joints.iter().enumerate() {
             if let Some(first) = seen.insert(joint.name.as_str(), index) {
@@ -201,6 +235,13 @@ impl Skeleton {
                 )));
             }
             let Some(parent) = joint.parent.map(usize::from) else {
+                if index >= far_len {
+                    return Err(AnimError(format!(
+                        "skeleton \"{name}\": root bone \"{}\" is in the near tier: a far \
+                         figure is posed by its far bones alone, so every root bone is far",
+                        joint.name
+                    )));
+                }
                 continue;
             };
             if parent == index {
@@ -216,6 +257,16 @@ impl Skeleton {
                          has only {} bones",
                         joint.name,
                         joints.len()
+                    )))
+                }
+                // Before the order's check: a near parent lies past every far bone, so a far
+                // bone under one is also listed before it, and the tier is the mistake to name.
+                Some(parent_joint) if index < far_len && parent >= far_len => {
+                    return Err(AnimError(format!(
+                        "skeleton \"{name}\": far bone \"{}\" hangs under near bone \"{}\": a \
+                         far figure does not pose its near bones, so a far bone's parent must be \
+                         far too",
+                        joint.name, parent_joint.name
                     )))
                 }
                 Some(parent_joint) if parent > index => {
@@ -235,6 +286,7 @@ impl Skeleton {
         let skeleton = Skeleton {
             name,
             joints,
+            far_len,
             inverse_bind,
             root,
         };
@@ -351,6 +403,17 @@ impl Skeleton {
     /// How many bones there are.
     pub fn len(&self) -> usize {
         self.joints.len()
+    }
+
+    /// How many bones the far tier holds: bones `0..far_len()` are far (every clip may key them,
+    /// and a figure seen from afar is posed by them alone), the rest near.
+    pub fn far_len(&self) -> usize {
+        self.far_len
+    }
+
+    /// How many bones the near tier holds, after the far: `len() - far_len()`.
+    pub fn near_len(&self) -> usize {
+        self.joints.len() - self.far_len
     }
 
     /// Whether there are no bones at all.
