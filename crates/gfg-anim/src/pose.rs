@@ -12,6 +12,16 @@
 //! no far bone hangs under a near one, so a far pose's matrices are the first `far_len()` of the
 //! whole pose's, computed in the same operations: bit for bit the same, and a figure that
 //! changes tier never jumps. `Pose::fit` turns a pose of one tier into one of the other.
+//!
+//! `Pose::from_skin_matrices` undoes `skin_matrices`, for a reader that holds only a palette (the
+//! developer tools reading a drawn figure's driven bones): each bone's placement in the
+//! skeleton's space is its skin matrix with the root frame and its inverse bind undone, and its
+//! local placement that taken relative to its parent's. It refuses a placement it cannot undo
+//! (`UNDO_DETERMINANT`): a bone scaled toward nothing, as a death clip's vanishing bones are,
+//! leaves no turn to read, and inverting it would give numbers that are not numbers. A
+//! placement is read back as scale, then rotation, then translation; a placement mirrored
+//! (a negative scale) reads back with the mirror on its X axis, so its rotation may differ from
+//! the one posed, though the matrix is the same.
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -159,6 +169,64 @@ pub fn skin_matrices(
         *matrix = root * *matrix * *inverse_bind;
     }
     Ok(())
+}
+
+/// The smallest size, by its determinant, of a bone's placement in the skeleton's space that
+/// `Pose::from_skin_matrices` undoes: a bone shrunk below about a thousandth along each of its
+/// axes is refused rather than inverted.
+pub const UNDO_DETERMINANT: f32 = 1e-9;
+
+impl Pose {
+    /// The pose `palette` was skinned from by `skin_matrices` on `skeleton` (the file header),
+    /// one placement per skin matrix, within the f32 products' precision. Refuses, naming the
+    /// skeleton, a palette that is neither the far tier's length nor every bone's, and, naming
+    /// the bone, a skin matrix that is not finite or whose placement in the skeleton's space is
+    /// smaller than `UNDO_DETERMINANT` (or turns out not finite once undone).
+    pub fn from_skin_matrices(skeleton: &Skeleton, palette: &[Mat4]) -> Result<Pose, AnimError> {
+        check_tier(
+            skeleton.name(),
+            || "a palette".to_string(),
+            palette.len(),
+            skeleton.far_len(),
+            skeleton.len(),
+        )?;
+        let refuse = |name: &str, why: &str| {
+            AnimError(format!(
+                "skeleton \"{}\", bone \"{name}\": its skin matrix {why}",
+                skeleton.name()
+            ))
+        };
+        let root = skeleton.root().inverse();
+        let mut worlds: Vec<Mat4> = Vec::with_capacity(palette.len());
+        let mut locals = Vec::with_capacity(palette.len());
+        let bones = skeleton.joints().iter().zip(skeleton.inverse_bind());
+        for ((joint, inverse_bind), skin) in bones.zip(palette) {
+            if !skin.is_finite() {
+                return Err(refuse(&joint.name, "is not finite numbers"));
+            }
+            let world = root * *skin * inverse_bind.inverse();
+            if !world.is_finite() || world.determinant().abs() < UNDO_DETERMINANT {
+                return Err(refuse(
+                    &joint.name,
+                    "places the bone scaled toward nothing: it has no turn to read back",
+                ));
+            }
+            // `Skeleton::new` put every parent before its children, so the parent is already here.
+            let parent = joint.parent.and_then(|p| worlds.get(usize::from(p)));
+            let local = parent.map_or(world, |parent| parent.inverse() * world);
+            let (scale, rotation, translation) = local.to_scale_rotation_translation();
+            if !(scale.is_finite() && rotation.is_finite() && translation.is_finite()) {
+                return Err(refuse(&joint.name, "does not undo to finite numbers"));
+            }
+            worlds.push(world);
+            locals.push(Transform {
+                translation,
+                rotation,
+                scale,
+            });
+        }
+        Ok(Pose { locals })
+    }
 }
 
 /// How far, entry by entry, a skin matrix at the skeleton's rest may be from the identity: a

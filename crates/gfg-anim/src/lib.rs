@@ -18,8 +18,9 @@
 //!   `Skeleton::far_len`, and none of them under a near bone). Start there.
 //! - `pose`: `Pose`, every bone's local placement (or the far tier's alone), and what is
 //!   computed from one: two poses blended, a pose fitted to the other tier (`Pose::fit`), the
-//!   bones' placements in the skeleton's space, the skin matrices, and the check that a mesh is
-//!   bound at its skeleton's rest (`check_bound_at_rest`).
+//!   bones' placements in the skeleton's space, the skin matrices, a palette undone back into
+//!   its pose (`Pose::from_skin_matrices`), and the check that a mesh is bound at its
+//!   skeleton's rest (`check_bound_at_rest`).
 //! - `clip`: `Clip`, its `Track`s (which name bones, so a clip is not tied to one skeleton's
 //!   bone order) and their keyed `Channel`s; `Clip::bind` resolves the names against one
 //!   skeleton and checks the keys, giving a `BoundClip` whose sampling cannot fail
@@ -79,6 +80,8 @@ pub use gltf_read::{
 };
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights, MAX_BONES};
 pub use gltf_tiers::{check_tiers, mesh_is_near, near_node, MeshNode, NearPairing, NEAR_SUFFIX};
-pub use pose::{check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE};
+pub use pose::{
+    check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE, UNDO_DETERMINANT,
+};
 pub use reach::{joint_reach, JointReach, Reach};
 pub use skeleton::{Joint, Skeleton, Transform, MAX_JOINTS};

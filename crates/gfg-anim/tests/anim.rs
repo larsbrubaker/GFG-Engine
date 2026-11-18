@@ -14,6 +14,8 @@ mod gltf_refusal_tests;
 mod gltf_tests;
 #[path = "anim/pose_tests.rs"]
 mod pose_tests;
+#[path = "anim/pose_undo_tests.rs"]
+mod pose_undo_tests;
 #[path = "anim/reach_tests.rs"]
 mod reach_tests;
 #[path = "anim/sample_tests.rs"]
