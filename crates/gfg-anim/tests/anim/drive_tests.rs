@@ -1,8 +1,8 @@
-// Driven bones: a limb's twist bone takes its share of the twist of the joint it follows, about
-// the limb's axis, on a small limb built here and on the hero's 130-bone body with its eight limb
-// twists; a quaternion and its negation drive alike, a roll past a half turn reads the short way,
-// a swing alone gives no twist, the driven bone keeps its length, no far bone moves by a bit and
-// a far pose is untouched; each malformed twist is refused in words naming the bone and why.
+// Driven bones: a limb's twist bone takes its share of the twist of the joint it follows, about the
+// limb's axis, on a small limb built here and on the hero's 138-bone body with its sixteen limb
+// twists; a quaternion and its negation drive alike, a roll past a half turn reads the short way, a
+// swing alone gives no twist, the driven bone keeps its length, no far bone moves by a bit and a
+// far pose is untouched; each malformed twist is refused in words naming the bone and why.
 
 use glam::{Mat4, Quat, Vec3};
 use xrpg_anim::{
@@ -244,7 +244,7 @@ fn the_driven_bone_keeps_its_length() {
     }
 }
 
-/// The hero's body, its 130 bones in two tiers.
+/// The hero's body, its 138 bones in two tiers.
 fn hero() -> Skeleton {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -255,7 +255,8 @@ fn hero() -> Skeleton {
     rig.skeleton
 }
 
-/// The eight limb twists of a person-shaped body.
+/// The sixteen limb twists of a person-shaped body, two a limb, each following one bone here (the
+/// body files' twists of several bones are drive's own tests' and the wrist test's).
 fn hero_twists() -> Vec<Twist> {
     ["l", "r"]
         .iter()
@@ -263,9 +264,13 @@ fn hero_twists() -> Vec<Twist> {
             let bone = |name: &str| format!("{name}_{side}");
             [
                 ("upperarm_twist_01", "upperarm", "lowerarm", -0.5),
+                ("upperarm_twist_02", "upperarm", "lowerarm", -0.25),
                 ("lowerarm_twist_01", "hand", "hand", 0.5),
+                ("lowerarm_twist_02", "hand", "hand", 0.25),
                 ("thigh_twist_01", "thigh", "calf", -0.5),
+                ("thigh_twist_02", "thigh", "calf", -0.25),
                 ("calf_twist_01", "foot", "foot", 0.5),
+                ("calf_twist_02", "foot", "foot", 0.25),
             ]
             .map(|(driven, of, along, share)| twist(&bone(driven), &bone(of), &bone(along), share))
         })
@@ -275,8 +280,8 @@ fn hero_twists() -> Vec<Twist> {
 #[test]
 fn the_heros_wrist_twist_follows_its_hand_and_its_shoulder_twist_turns_back() {
     let skeleton = hero();
-    let drivers = Drivers::bind(&skeleton, &hero_twists()).expect("the eight twists bind");
-    assert_eq!(drivers.len(), 8);
+    let drivers = Drivers::bind(&skeleton, &hero_twists()).expect("the sixteen twists bind");
+    assert_eq!(drivers.len(), 16);
     let (hand, upperarm) = (index(&skeleton, "hand_l"), index(&skeleton, "upperarm_l"));
     let forearm = axis_of(&skeleton, "hand_l");
     let upper = axis_of(&skeleton, "lowerarm_l");
@@ -290,6 +295,21 @@ fn the_heros_wrist_twist_follows_its_hand_and_its_shoulder_twist_turns_back() {
     pose.locals[foot].rotation = about(shin, 80.0) * rest(&skeleton, foot).rotation;
     drivers.drive(&mut pose);
     assert!(turned_by(&skeleton, &pose, "calf_twist_01_l", shin, 40.0));
+    assert!(turned_by(&skeleton, &pose, "calf_twist_02_l", shin, 20.0));
+    assert!(turned_by(
+        &skeleton,
+        &pose,
+        "lowerarm_twist_02_l",
+        forearm,
+        40.0
+    ));
+    assert!(turned_by(
+        &skeleton,
+        &pose,
+        "upperarm_twist_02_l",
+        upper,
+        -30.0
+    ));
     assert!(turned_by(
         &skeleton,
         &pose,
@@ -350,7 +370,7 @@ fn the_heros_wrist_twist_follows_its_hand_and_its_shoulder_twist_turns_back() {
 #[test]
 fn driving_moves_no_far_bone_by_a_bit_and_leaves_a_far_pose_untouched() {
     let skeleton = hero();
-    let drivers = Drivers::bind(&skeleton, &hero_twists()).expect("the eight twists bind");
+    let drivers = Drivers::bind(&skeleton, &hero_twists()).expect("the sixteen twists bind");
     let far = skeleton.far_len();
     let mut pose = skeleton.rest_pose();
     for (bone, degrees) in [("hand_l", 140.0), ("upperarm_r", -75.0), ("foot_r", 50.0)] {

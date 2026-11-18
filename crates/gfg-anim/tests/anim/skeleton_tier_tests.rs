@@ -5,7 +5,7 @@
 // in words naming the skin and the bone; a skeleton made in code keeps to the same rule; a
 // skeleton may hold up to 512 bones; and a far pose (sampled, blended, turned into model and
 // skin matrices) is the whole pose's prefix bit for bit, on a skeleton made in code and on the
-// hero's 130-bone body, with `Pose::fit` between the tiers and every other bone count refused.
+// hero's 138-bone body, with `Pose::fit` between the tiers and every other bone count refused.
 
 use std::time::Instant;
 
@@ -449,7 +449,7 @@ fn a_far_pose_is_the_whole_poses_prefix_bit_for_bit() {
     assert_ne!(pose.locals[3..], rest.locals[3..]);
 }
 
-/// The hero's body, its 130 bones in two tiers, and its clips bound to it.
+/// The hero's body, its 138 bones in two tiers, and its clips bound to it.
 fn hero() -> (Skeleton, Vec<BoundClip>) {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -466,7 +466,7 @@ fn hero() -> (Skeleton, Vec<BoundClip>) {
 #[test]
 fn the_heros_far_pose_is_its_whole_poses_prefix_bit_for_bit() {
     let (skeleton, clips) = hero();
-    assert_eq!((skeleton.far_len(), skeleton.len()), (63, 130));
+    assert_eq!((skeleton.far_len(), skeleton.len()), (63, 138));
     let clip = |name: &str| {
         (clips.iter())
             .find(|clip| clip.name() == name)

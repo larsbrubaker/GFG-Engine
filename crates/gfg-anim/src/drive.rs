@@ -1,11 +1,10 @@
 //! Driven bones: near bones whose turn is worked out from the bones they follow, never keyed
 //! (Docs/Technical/SKELETONS.md, "One skeleton, in layers"). A limb's twist bone takes a share of
-//! the twist of a joint it turns with, about the limb's own axis: the wrist end of the forearm
-//! follows half the hand's roll, the shoulder end of the upper arm turns back against the upper
-//! arm's own roll. A twist may take shares of several joints' rolls, as a wrist taking most of
-//! the hand's and turning back against a little of the forearm's own. Clips key far bones only
-//! (`skeleton.rs`), so without a driver a twist bone rests and the skin it holds wrings like a
-//! candy wrapper.
+//! the twist of a joint it turns with, about the limb's own axis: the shoulder end of the upper
+//! arm turns back against the upper arm's own roll. A twist may take shares of several joints'
+//! rolls, as the wrist end of the forearm taking three quarters of the hand's roll and turning
+//! back against a quarter of the forearm's own. Clips key far bones only (`skeleton.rs`), so
+//! without a driver a twist bone rests and the skin it holds wrings like a candy wrapper.
 //!
 //! A `Twist` names its bones; `Drivers::bind` resolves the names against one `Skeleton`, as
 //! `Clip::bind` resolves a clip's tracks (`clip.rs`), and checks each twist's shape once, so
