@@ -237,6 +237,32 @@ impl BoundFace {
         Ok(())
     }
 
+    /// The index of `control` among `controls`, the slot `set_at` writes; None for a control
+    /// the face does not have.
+    pub fn index_of(&self, control: &str) -> Option<usize> {
+        (self.controls)
+            .binary_search_by(|name| name.as_str().cmp(control))
+            .ok()
+    }
+
+    /// The control at `index` (`index_of`) of `values` set to `value` held within 0..1 (a value
+    /// that is not a number rests): for a caller laying values it already holds in range each
+    /// frame, with no name looked up and nothing to refuse. An index past the controls is passed
+    /// over.
+    pub fn set_at(&self, values: &mut FaceValues, index: usize, value: f32) {
+        if values.values.len() != self.controls.len() {
+            values.values = vec![0.0; self.controls.len()];
+        }
+        let value = if value.is_nan() {
+            0.0
+        } else {
+            value.clamp(0.0, 1.0)
+        };
+        if let Some(slot) = values.values.get_mut(index) {
+            *slot = value;
+        }
+    }
+
     /// Each bone the face moves in `pose` turned by its controls at `values`, then by the
     /// corrections (the file header). A pose that is not of every bone of the skeleton (a far
     /// pose, which holds none of the face's bones) is left untouched, as is every bone when
