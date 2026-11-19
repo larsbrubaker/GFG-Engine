@@ -24,6 +24,8 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 use crate::error::AnimError;
 use crate::pose::Pose;
 
+pub(crate) mod kept;
+
 /// The most bones one skeleton may have: room for a near tier with a full face and loose things
 /// (a cloak, long hair) beside the far tier. A bone's parent and a skinned vertex's bones are
 /// `u16`s, which hold far more; the renderer's palette is a storage buffer of any length.

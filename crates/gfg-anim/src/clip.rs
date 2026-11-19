@@ -12,6 +12,8 @@ use crate::error::AnimError;
 use crate::pose::{lerp_vec3, nlerp_quat, Pose};
 use crate::skeleton::{check_tier, scale_problem, Skeleton, Transform};
 
+mod kept;
+
 /// How a channel moves between two keys.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Interpolation {

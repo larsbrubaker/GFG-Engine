@@ -36,6 +36,11 @@
 //!   (xrpg-core reads a face file's form); `Face::bind` resolves it against one skeleton as a clip is, giving
 //!   a `BoundFace` that turns a whole pose's face bones (`BoundFace::apply`) at a `FaceValues`
 //!   checked where each value is set, leaving a far pose untouched.
+//! - `kept`: the byte form a skeleton and its bound clips are kept in between runs (the art
+//!   cache): `KeptWriter` and `KeptReader`, which checks every length against what is left so
+//!   damaged bytes are an `AnimError`, never a panic. `Skeleton::write_kept`/`read_kept` (in
+//!   `skeleton/kept.rs`) and `BoundClip::write_kept`/`read_kept` (in `clip/kept.rs`, read back
+//!   against its skeleton) read back through the same checks as a skeleton made or a clip bound.
 //! - `reach`: how far from its root joint any pose of a skeleton's clips can carry a vertex
 //!   (`joint_reach`, `Reach`), so a renderer can bound a posed figure without posing it.
 //! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
@@ -72,6 +77,7 @@ mod gltf_read;
 mod gltf_skin;
 mod gltf_skin_weights;
 mod gltf_tiers;
+mod kept;
 mod pose;
 mod reach;
 mod skeleton;
@@ -89,6 +95,7 @@ pub use gltf_read::{
 };
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights, MAX_BONES};
 pub use gltf_tiers::{check_tiers, mesh_is_near, near_node, MeshNode, NearPairing, NEAR_SUFFIX};
+pub use kept::{KeptReader, KeptWriter};
 pub use pose::{
     check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE, UNDO_SQUASH,
 };

@@ -14,6 +14,8 @@ mod face_tests;
 mod gltf_refusal_tests;
 #[path = "anim/gltf_tests.rs"]
 mod gltf_tests;
+#[path = "anim/kept_tests.rs"]
+mod kept_tests;
 #[path = "anim/pose_tests.rs"]
 mod pose_tests;
 #[path = "anim/pose_undo_tests.rs"]
