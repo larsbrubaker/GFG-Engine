@@ -8,6 +8,8 @@ mod drive_source_tests;
 mod drive_tests;
 #[path = "anim/event_tests.rs"]
 mod event_tests;
+#[path = "anim/face_tests.rs"]
+mod face_tests;
 #[path = "anim/gltf_refusal_tests.rs"]
 mod gltf_refusal_tests;
 #[path = "anim/gltf_tests.rs"]

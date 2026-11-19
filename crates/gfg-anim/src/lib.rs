@@ -31,6 +31,11 @@
 //!   whole pose's twist bones last, before its matrices, leaving every far bone bit for bit as
 //!   it was, and read back each driven bone's angles and each source's (`DrivenReading`,
 //!   `SourceReading`) for the tools.
+//! - `face`: `Face`, a face file's controls (0..1, named as ARKit's face shapes) and the turns
+//!   of near face bones each lays on when full, with corrections where controls fight, by names
+//!   (xrpg-core reads a face file's form); `Face::bind` resolves it against one skeleton as a clip is, giving
+//!   a `BoundFace` that turns a whole pose's face bones (`BoundFace::apply`) at a `FaceValues`
+//!   checked where each value is set, leaving a far pose untouched.
 //! - `reach`: how far from its root joint any pose of a skeleton's clips can carry a vertex
 //!   (`joint_reach`, `Reach`), so a renderer can bound a posed figure without posing it.
 //! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
@@ -60,6 +65,7 @@
 mod clip;
 mod drive;
 mod error;
+mod face;
 mod gltf_clips;
 mod gltf_parse;
 mod gltf_read;
@@ -73,6 +79,9 @@ mod skeleton;
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
 pub use drive::{DrivenReading, Drivers, SourceReading, Twist, TwistSource};
 pub use error::AnimError;
+pub use face::{
+    BoundFace, Face, FaceControl, FaceCorrection, FaceTurn, FaceValues, TURN_UNIT_TOLERANCE,
+};
 pub use gltf_parse::{glb_buffers, parse_glb, REGION_ATTRIBUTE};
 pub use gltf_read::{
     check_accessor, gltf_to_game, read_clips, read_rig, read_rig_from, Expect, Integers, Rig,
