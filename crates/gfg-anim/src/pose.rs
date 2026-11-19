@@ -16,11 +16,13 @@
 //! `Pose::from_skin_matrices` undoes `skin_matrices`, for a reader that holds only a palette (the
 //! developer tools reading a drawn figure's driven bones): each bone's placement in the
 //! skeleton's space is its skin matrix with the root frame and its inverse bind undone, and its
-//! local placement that taken relative to its parent's. A bone shrunk evenly, however small (a
-//! death clip vanishes a body by shrinking its bones to a thousandth, their children to a
-//! millionth), still reads back its turn and its scale: shrinking every axis alike moves only
-//! the f32 exponents, so the turn keeps its full precision (a child's offset under a shrunk
-//! parent comes back only as precisely as it is drawn, shrunk with it). It refuses only one that
+//! local placement that taken relative to its parent's. A bone shrunk evenly (a death clip
+//! vanishes a body by shrinking its bones to a thousandth, their children to a millionth) still
+//! reads back its turn and its scale, down to about 2e-13 of its size in the skeleton's space,
+//! where its determinant, the size cubed, leaves f32's normal range: shrinking every axis alike
+//! moves only the f32 exponents, so the turn keeps its full precision (a child's offset under a
+//! shrunk parent comes back only as precisely as it is drawn, shrunk with it). A thousandth keyed
+//! on five nested bones puts the last at 1e-15, past the limit. It refuses only one that
 //! truly cannot be undone: one at no size (its determinant zero, or too small for an f32 to
 //! hold at full precision, or not a number), which leaves no turn to read; one squashed flat,
 //! its shortest axis under `UNDO_SQUASH` of its longest, whose turn about the flat axis is
@@ -188,7 +190,8 @@ impl Pose {
     /// skeleton, a palette that is neither the far tier's length nor every bone's, and, naming
     /// the bone, a skin matrix that is not finite, whose placement in the skeleton's space is at
     /// no size (a determinant that is not a normal f32) or squashed flatter than `UNDO_SQUASH`,
-    /// or that turns out not finite once undone. A placement shrunk evenly undoes however small.
+    /// or that turns out not finite once undone. A placement shrunk evenly undoes down to about
+    /// 2e-13 of its size, where its determinant leaves f32's normal range.
     pub fn from_skin_matrices(skeleton: &Skeleton, palette: &[Mat4]) -> Result<Pose, AnimError> {
         check_tier(
             skeleton.name(),

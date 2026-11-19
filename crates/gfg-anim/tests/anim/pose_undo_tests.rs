@@ -1,8 +1,9 @@
 // A palette undone back into its pose (`Pose::from_skin_matrices`): a pose of every bone and of
 // the far tier alone, under a scaled and turned root frame and with a bone scaled unevenly, come
 // back as posed, and so does one whose bones a death clip has shrunk evenly to a thousandth and a
-// millionth, their turns and scales exact; a palette of neither tier's length, one with a bone
-// at no size, one with a bone squashed flat and one that is not numbers are refused, naming why.
+// millionth, their turns and scales exact, down to the limit of about 2e-13 of a bone's size; a
+// palette of neither tier's length, one with a bone at no size, one with a bone squashed flat and
+// one that is not numbers are refused, naming why.
 
 use glam::{Mat4, Quat, Vec3};
 use xrpg_anim::{model_matrices, skin_matrices, Pose, Skeleton, Transform};
@@ -126,6 +127,26 @@ fn a_bone_shrunk_evenly_toward_nothing_reads_back_its_turn_and_scale() {
         );
         parent_size *= p.scale.x;
     }
+    // The limit: an even shrink's determinant is its size cubed, normal in f32 down to about
+    // 2e-13 of its size. The spine at 1e-12 (checked in the skeleton's space, the root frame
+    // taken back out first, so its determinant is 1e-36) still reads its turn; at 1e-14 its
+    // determinant leaves the normal range and it is refused at no size. The arm
+    // under it stands at its own size, so the spine is the smallest bone.
+    pose.locals[2].scale = Vec3::ONE;
+    pose.locals[1].scale = Vec3::splat(1e-12);
+    skin_matrices(&skeleton, &pose, &mut palette).expect("the pose fits");
+    let back = Pose::from_skin_matrices(&skeleton, &palette).expect("a spine at 1e-12 undoes");
+    assert!(
+        same_turn(back.locals[1].rotation, pose.locals[1].rotation),
+        "{back:?}"
+    );
+    pose.locals[1].scale = Vec3::splat(1e-14);
+    skin_matrices(&skeleton, &pose, &mut palette).expect("the pose fits");
+    let why = Pose::from_skin_matrices(&skeleton, &palette).expect_err("a spine at 1e-14");
+    assert!(
+        why.0.contains("bone \"spine\"") && why.0.contains("at no size"),
+        "{why}"
+    );
 }
 
 #[test]
