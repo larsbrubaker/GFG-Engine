@@ -2,6 +2,8 @@
 // poses, poses blended and turned into skin matrices. The helpers here build the small skeletons
 // and clips the tests share.
 
+#[path = "anim/aim_tests.rs"]
+mod aim_tests;
 #[path = "anim/drive_source_tests.rs"]
 mod drive_source_tests;
 #[path = "anim/drive_tests.rs"]

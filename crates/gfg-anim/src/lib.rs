@@ -35,7 +35,13 @@
 //!   of near face bones each lays on when full, with corrections where controls fight, by names
 //!   (xrpg-core reads a face file's form); `Face::bind` resolves it against one skeleton as a clip is, giving
 //!   a `BoundFace` that turns a whole pose's face bones (`BoundFace::apply`) at a `FaceValues`
-//!   checked where each value is set, leaving a far pose untouched.
+//!   checked where each value is set, leaving a far pose untouched, and reads back the turn each
+//!   control lays on one bone (`BoundFace::controls_turning`).
+//! - `aim`: `Aim`, a chain of far bones (the neck, then the head) by names with each bone's
+//!   share of a turn and its yaw and pitch limits, bound to one skeleton (`BoundAim`), which
+//!   turns a sampled pose's chain so the eyes look at a target (`Look`, checked where it is set)
+//!   at a weight, never rolling, and reads back what the limits left for the eyes
+//!   (`AimReading`); `bone_placement` places one bone of a pose without placing them all.
 //! - `kept`: the byte form a skeleton and its bound clips are kept in between runs (the art
 //!   cache): `KeptWriter` and `KeptReader`, which checks every length against what is left so
 //!   damaged bytes are an `AnimError`, never a panic. `Skeleton::write_kept`/`read_kept` (in
@@ -67,6 +73,7 @@
 //! nothing once the buffers have grown. No `mul_add` (one operation order everywhere) and no
 //! `unwrap`.
 
+mod aim;
 mod clip;
 mod drive;
 mod error;
@@ -82,6 +89,7 @@ mod pose;
 mod reach;
 mod skeleton;
 
+pub use aim::{bone_placement, Aim, AimBone, AimReading, BoundAim, Look, AT_EYES, MAX_AIM_BONES};
 pub use clip::{BoundClip, Channel, Clip, Interpolation, Track};
 pub use drive::{DrivenReading, Drivers, SourceReading, Twist, TwistSource};
 pub use error::AnimError;

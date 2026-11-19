@@ -237,6 +237,16 @@ impl BoundFace {
         Ok(())
     }
 
+    /// Each control that turns bone `bone` by itself (no correction), as its index (`index_of`)
+    /// and its turn when full in the bone's own frame (bound normalised), in control order: for
+    /// a reader that must know how far each control turns a bone (the gaze's eyes, measured
+    /// against each eye's forward), so no control is known by its name.
+    pub fn controls_turning(&self, bone: usize) -> impl Iterator<Item = (usize, Quat)> + '_ {
+        (self.terms.iter())
+            .filter(move |term| term.bone == bone && term.controls.len() == 1)
+            .map(|term| (term.controls[0], term.turn))
+    }
+
     /// The index of `control` among `controls`, the slot `set_at` writes; None for a control
     /// the face does not have.
     pub fn index_of(&self, control: &str) -> Option<usize> {
