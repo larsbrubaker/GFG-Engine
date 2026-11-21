@@ -37,6 +37,11 @@
 //!   a `BoundFace` that turns a whole pose's face bones (`BoundFace::apply`) at a `FaceValues`
 //!   checked where each value is set, leaving a far pose untouched, and reads back the turn each
 //!   control lays on one bone (`BoundFace::controls_turning`).
+//! - `face_clip`: `FaceClip`, curves of a face's controls over time read from a glb of its own
+//!   (`read_face_clip`: glTF morph-weights channels on a node whose mesh names its morph targets
+//!   by the controls), the same for every body; `FaceClip::check` refuses one keying a control a
+//!   `BoundFace` lacks, and `FaceClip::lay` moves the controls it keys toward it at a weight, the
+//!   layer the game lays every frame.
 //! - `aim`: `Aim`, a chain of far bones (the neck, then the head) by names with each bone's
 //!   share of a turn and its yaw and pitch limits, bound to one skeleton (`BoundAim`), which
 //!   turns a sampled pose's chain so the eyes look at a target (`Look`, checked where it is set)
@@ -83,6 +88,7 @@ mod clip;
 mod drive;
 mod error;
 mod face;
+mod face_clip;
 mod gltf_clips;
 mod gltf_parse;
 mod gltf_read;
@@ -102,6 +108,7 @@ pub use error::AnimError;
 pub use face::{
     BoundFace, Face, FaceControl, FaceCorrection, FaceTurn, FaceValues, TURN_UNIT_TOLERANCE,
 };
+pub use face_clip::{read_face_clip, CurveKeys, FaceClip, FaceCurve};
 pub use gltf_parse::{glb_buffers, parse_glb, REGION_ATTRIBUTE};
 pub use gltf_read::{
     check_accessor, gltf_to_game, read_clips, read_rig, read_rig_from, Expect, Integers, Rig,

@@ -49,7 +49,7 @@ fn about_x(degrees: f32) -> [f32; 4] {
 
 /// jawOpen turns `twist` 30 degrees; eyeBlinkLeft turns `elbow_twist` and `twist` -20; their
 /// correction turns `twist` 10, listed with the controls in file order (jawOpen first).
-fn test_face() -> Face {
+pub(super) fn test_face() -> Face {
     let (jaw, lid, fix) = (about_x(30.0), about_x(-20.0), about_x(10.0));
     face_of(
         &[

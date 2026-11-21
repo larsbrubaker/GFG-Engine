@@ -310,7 +310,7 @@ fn read_keys<'a, 's>(
 /// Refuses a channel whose target the glTF crate would follow blind: it never validates a
 /// channel's target, and panics on a node index past the end or a part it does not know. Read
 /// from the file's JSON, so nothing is followed before it is checked.
-fn check_target(
+pub(crate) fn check_target(
     document: &gltf::Document,
     animation: &gltf::Animation,
     channel: &gltf::animation::Channel,
