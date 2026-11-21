@@ -18,6 +18,8 @@ mod face_tests;
 mod gltf_refusal_tests;
 #[path = "anim/gltf_tests.rs"]
 mod gltf_tests;
+#[path = "anim/handle_tests.rs"]
+mod handle_tests;
 #[path = "anim/kept_tests.rs"]
 mod kept_tests;
 #[path = "anim/limb_tests.rs"]

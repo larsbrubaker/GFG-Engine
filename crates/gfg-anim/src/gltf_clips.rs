@@ -2,7 +2,9 @@
 //! there is one). Each channel becomes one part of the track of the bone its node names; a clip
 //! lasts until its latest key. An animation may state the ground a cycle of it travels in its
 //! extras, `{"travel": metres}` (`stated_travel`, the rig's `travel`), and its named moments,
-//! `{"events": {"hit": seconds}}` (`stated_events`, the rig's `events`), each within the clip.
+//! `{"events": {"hit": seconds}}` (`stated_events`, the rig's `events`), each within the clip,
+//! and the handle a grip clip closes round, `{"handle": {...}}` (`gltf_handle.rs`, the rig's
+//! `handles`).
 //!
 //! What it refuses, naming the animation and the node: a channel whose target node is past the
 //! end of the node list or whose part is unknown (checked in the file's JSON, before the glTF
@@ -29,7 +31,9 @@ use crate::gltf_skin::SkinLayout;
 
 /// Each named animation's extras, a JSON object, where it has any: refuses extras that do not
 /// read or are not an object, naming the animation.
-fn extras_of(document: &gltf::Document) -> Result<Vec<(String, gltf::json::Value)>, AnimError> {
+pub(crate) fn extras_of(
+    document: &gltf::Document,
+) -> Result<Vec<(String, gltf::json::Value)>, AnimError> {
     let mut out = Vec::new();
     for animation in document.animations() {
         let (Some(name), Some(raw)) = (animation.name(), animation.extras()) else {

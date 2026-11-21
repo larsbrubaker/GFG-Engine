@@ -90,6 +90,7 @@ mod error;
 mod face;
 mod face_clip;
 mod gltf_clips;
+mod gltf_handle;
 mod gltf_parse;
 mod gltf_read;
 mod gltf_skin;
@@ -109,6 +110,7 @@ pub use face::{
     BoundFace, Face, FaceControl, FaceCorrection, FaceTurn, FaceValues, TURN_UNIT_TOLERANCE,
 };
 pub use face_clip::{read_face_clip, CurveKeys, FaceClip, FaceCurve};
+pub use gltf_handle::{handle_radius_ok, Handle, HandleKind};
 pub use gltf_parse::{glb_buffers, parse_glb, REGION_ATTRIBUTE};
 pub use gltf_read::{
     check_accessor, gltf_to_game, read_clips, read_rig, read_rig_from, Expect, Integers, Rig,

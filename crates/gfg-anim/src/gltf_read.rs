@@ -49,6 +49,7 @@ use gltf::accessor::{DataType, Dimensions};
 use crate::clip::Clip;
 use crate::error::AnimError;
 use crate::gltf_clips::{clips_of, stated_events, stated_travel};
+use crate::gltf_handle::{stated_handles, Handle};
 use crate::gltf_parse::{glb_buffers, parse_glb};
 use crate::gltf_skin::{the_skin, SkinLayout};
 use crate::skeleton::Skeleton;
@@ -82,6 +83,9 @@ pub struct Rig {
     /// seconds from the clip's start, where the file states them (`stated_events`): what an
     /// action is timed by, so its `hit` falls when the blow lands.
     pub events: BTreeMap<String, BTreeMap<String, f32>>,
+    /// What a grip clip's hands close round, by clip name, where the file states it
+    /// (`stated_handles`): the clip keys each hand's held bone onto that handle's axis.
+    pub handles: BTreeMap<String, Handle>,
     joint_remap: Vec<u16>,
 }
 
@@ -128,11 +132,25 @@ pub fn read_rig_from(
     }
     let travel = stated_travel(document)?;
     let events = stated_events(document, &clips)?;
+    let handles = stated_handles(document)?;
+    for (clip, handle) in &handles {
+        if let Some(missing) =
+            (handle.held.iter()).find(|bone| skeleton.joint_index(bone).is_none())
+        {
+            return Err(AnimError(format!(
+                "animation \"{clip}\" states its handle \"{}\" places the bone \"{missing}\", \
+                 which the skeleton {} lacks",
+                handle.id,
+                skeleton.name()
+            )));
+        }
+    }
     Ok(Some(Rig {
         skeleton,
         clips,
         travel,
         events,
+        handles,
         joint_remap: layout.remap,
     }))
 }
