@@ -18,6 +18,8 @@ mod gltf_refusal_tests;
 mod gltf_tests;
 #[path = "anim/kept_tests.rs"]
 mod kept_tests;
+#[path = "anim/limb_tests.rs"]
+mod limb_tests;
 #[path = "anim/pose_tests.rs"]
 mod pose_tests;
 #[path = "anim/pose_undo_tests.rs"]

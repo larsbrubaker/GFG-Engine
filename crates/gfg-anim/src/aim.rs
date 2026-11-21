@@ -223,7 +223,7 @@ impl Aim {
 }
 
 /// Whether `bone` hangs under `ancestor`, somewhere up its parents.
-fn is_under(skeleton: &Skeleton, bone: usize, ancestor: usize) -> bool {
+pub(crate) fn is_under(skeleton: &Skeleton, bone: usize, ancestor: usize) -> bool {
     let joints = skeleton.joints();
     let mut at = joints.get(bone).and_then(|joint| joint.parent);
     while let Some(parent) = at {

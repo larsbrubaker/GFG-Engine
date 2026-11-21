@@ -42,6 +42,11 @@
 //!   turns a sampled pose's chain so the eyes look at a target (`Look`, checked where it is set)
 //!   at a weight, never rolling, and reads back what the limits left for the eyes
 //!   (`AimReading`); `bone_placement` places one bone of a pose without placing them all.
+//! - `limb`: `Limb`, an arm's four far bones (upper, lower, hand and the held bone under it) by
+//!   names with how near full stretch it softens and how far its elbow bends, bound to one
+//!   skeleton (`BoundLimb`), which turns a sampled pose's arm so the held bone lands on a point
+//!   (`Grasp`, checked where it is made) at a weight, the elbow on the clip's own side, and reads
+//!   back whether it reached and how far short it stopped (`LimbReading`).
 //! - `kept`: the byte form a skeleton and its bound clips are kept in between runs (the art
 //!   cache): `KeptWriter` and `KeptReader`, which checks every length against what is left so
 //!   damaged bytes are an `AnimError`, never a panic. `Skeleton::write_kept`/`read_kept` (in
@@ -85,6 +90,7 @@ mod gltf_skin;
 mod gltf_skin_weights;
 mod gltf_tiers;
 mod kept;
+mod limb;
 mod pose;
 mod reach;
 mod skeleton;
@@ -104,6 +110,7 @@ pub use gltf_read::{
 pub use gltf_skin_weights::{read_skin_weights, BoneWeights, MAX_BONES};
 pub use gltf_tiers::{check_tiers, mesh_is_near, near_node, MeshNode, NearPairing, NEAR_SUFFIX};
 pub use kept::{KeptReader, KeptWriter};
+pub use limb::{BoundLimb, Grasp, Limb, LimbReading, REACHED, SHORTEST_BONE};
 pub use pose::{
     check_bound_at_rest, model_matrices, skin_matrices, Pose, REST_TOLERANCE, UNDO_SQUASH,
 };
