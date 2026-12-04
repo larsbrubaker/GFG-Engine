@@ -1,3 +1,12 @@
 [submodule "clipper2-rust"]
 	path = clipper2-rust
 	url = https://github.com/larsbrubaker/clipper2-rust
+[submodule "agg-gui"]
+	path = agg-gui
+	url = https://github.com/larsbrubaker/agg-gui
+[submodule "agg-rust"]
+	path = agg-rust
+	url = https://github.com/larsbrubaker/agg-rust
+[submodule "tess2-rust"]
+	path = tess2-rust
+	url = https://github.com/larsbrubaker/tess2-rust

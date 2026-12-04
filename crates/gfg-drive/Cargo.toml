@@ -1,0 +1,23 @@
+# gfg-drive: driving a body across the ground from a player's hands. A floating touch stick,
+# held direction keys and a gamepad stick each give a move intent; a walker turns intents into
+# a body's position and facing at fixed ticks, the same on every machine. No agg-gui and no GPU:
+# the game's view feeds it touches and keys, so it tests natively and builds for the browser.
+[package]
+name = "gfg-drive"
+description = "GFG's movement input and walker: touch stick, keys and gamepad into a deterministic walk"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gfg-math = { workspace = true }
+# Settings (a walker's speed, a stick's size) are a game's data, read from its files.
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

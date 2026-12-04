@@ -1,0 +1,20 @@
+# gfg-math: math the simulation can trust to come out the same on every machine. Today the
+# exact facing (`Angle`); the rest of the simulation's shared math joins it as it leaves XRPG.
+[package]
+name = "gfg-math"
+description = "GFG's deterministic math: exact facings and their sines and cosines"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# A facing is written to files and saves as a whole number of hundredths of a degree.
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

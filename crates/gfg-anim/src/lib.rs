@@ -57,6 +57,9 @@
 //!   damaged bytes are an `AnimError`, never a panic. `Skeleton::write_kept`/`read_kept` (in
 //!   `skeleton/kept.rs`) and `BoundClip::write_kept`/`read_kept` (in `clip/kept.rs`, read back
 //!   against its skeleton) read back through the same checks as a skeleton made or a clip bound.
+//! - `legs`: procedural legs for a many-legged walker: `Gait` keeps planted feet put and steps
+//!   them in groups (a hexapod's tripods) as the body moves and turns, and `two_bone` places a
+//!   knee. Its own module, `gfg_anim::legs`, since it needs no skeleton.
 //! - `reach`: how far from its root joint any pose of a skeleton's clips can carry a vertex
 //!   (`joint_reach`, `Reach`), so a renderer can bound a posed figure without posing it.
 //! - `gltf_read`: a `Rig` (a skeleton, its clips and the map from the file's joint order to the
@@ -97,6 +100,7 @@ mod gltf_skin;
 mod gltf_skin_weights;
 mod gltf_tiers;
 mod kept;
+pub mod legs;
 mod limb;
 mod pose;
 mod reach;

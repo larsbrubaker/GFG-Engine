@@ -22,6 +22,8 @@ mod gltf_tests;
 mod handle_tests;
 #[path = "anim/kept_tests.rs"]
 mod kept_tests;
+#[path = "anim/legs_tests.rs"]
+mod legs_tests;
 #[path = "anim/limb_tests.rs"]
 mod limb_tests;
 #[path = "anim/pose_tests.rs"]

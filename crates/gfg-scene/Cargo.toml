@@ -1,0 +1,27 @@
+# gfg-scene: a lean 3D scene for phones: instanced boxes, cylinders and domes, lit by a sun and a
+# sky, seen by a camera (a north-up follow camera among them), drawn inside an agg-gui frame
+# through agg-gui-wgpu's custom render hook. It needs nothing WebGL2 lacks (no storage buffers,
+# no compute), so it runs in every phone browser. The camera and shape math test without a GPU.
+[package]
+name = "gfg-scene"
+description = "GFG's lean 3D scene renderer: instanced shapes, sun and sky, follow camera, WebGL2-safe"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+agg-gui = { workspace = true }
+agg-gui-wgpu = { workspace = true }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+# A camera's settings are a game's data.
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

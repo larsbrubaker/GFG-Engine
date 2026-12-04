@@ -3,12 +3,13 @@
 # submodule and depend on its crates by path; nothing here names a game. The plan for what moves
 # here, and in what order, is Docs/ENGINE_AUDIT.md in the GreatFriendsGames repository.
 #
-# Members, each under crates/: the animation runtime (gfg-anim: skeletons, clips, poses, skin
+# Members, each under crates/: deterministic math (gfg-math: exact facings), movement input and
+# the walker (gfg-drive), the lean 3D scene renderer (gfg-scene), the animation runtime (gfg-anim: skeletons, clips, poses, skin
 # matrices, faces, reaching and aiming), polygon pathing (gfg-pathing: MatterSlice's path finder
 # and navigation meshes) and the MCP developer-tools server (gfg-mcp). Every member builds for
 # wasm32-unknown-unknown: the browser is a first-class platform for our games.
 #
-# Our own libraries (clipper2-rust today; agg-gui and its siblings as the renderer moves here)
+# Our own libraries (clipper2-rust; agg-gui with agg-rust and tess2-rust, for the scene renderer)
 # are reached through libs/, links that `scripts/setup.sh` makes: to a working checkout in
 # ../rust-apps when one is there, else to the library's submodule. The crates depend on our
 # libraries by version, and [patch.crates-io] below points each at libs/. A game that takes
@@ -19,11 +20,14 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/gfg-math",
+    "crates/gfg-drive",
+    "crates/gfg-scene",
     "crates/gfg-anim",
     "crates/gfg-pathing",
     "crates/gfg-mcp",
 ]
-exclude = ["libs", "clipper2-rust"]
+exclude = ["libs", "clipper2-rust", "agg-gui", "agg-rust", "tess2-rust"]
 
 [workspace.package]
 version = "0.1.0"
@@ -42,10 +46,18 @@ undocumented_unsafe_blocks = "deny"
 # carries a version floor, so a checkout that is too old stops the build at resolve time.
 [workspace.dependencies]
 glam = { version = "0.30", default-features = false, features = ["std"] }
+wgpu = { version = "29", default-features = false, features = ["wgsl"] }
+bytemuck = { version = "1", features = ["derive"] }
+agg-gui = { version = "0.7.13", default-features = false }
+agg-gui-wgpu = { version = "0.9.0", default-features = false }
 gltf = { version = "1", default-features = false, features = ["utils", "names", "extras", "KHR_materials_emissive_strength"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 spade = { version = "2.15", default-features = false, features = ["std"] }
 clipper2-rust = "1.3.0"
+gfg-math = { path = "crates/gfg-math" }
+gfg-drive = { path = "crates/gfg-drive" }
+gfg-scene = { path = "crates/gfg-scene" }
 gfg-anim = { path = "crates/gfg-anim" }
 gfg-pathing = { path = "crates/gfg-pathing" }
 gfg-mcp = { path = "crates/gfg-mcp" }
@@ -62,3 +74,5 @@ debug = false
 # to its own libs/.
 [patch.crates-io]
 clipper2-rust = { path = "libs/clipper2-rust" }
+agg-gui = { path = "libs/agg-gui/agg-gui" }
+agg-gui-wgpu = { path = "libs/agg-gui/agg-gui-wgpu" }
