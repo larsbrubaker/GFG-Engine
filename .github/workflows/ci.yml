@@ -1,4 +1,4 @@
-# CI for GFG: scripts/gates.sh on every push and pull request, against the pinned submodules.
+# CI for GFG-Engine: scripts/gates.sh on every push and pull request, against the pinned submodules.
 name: ci
 on:
   push:

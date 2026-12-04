@@ -1,4 +1,4 @@
-# GFG (Great Friends Games): the engine and game systems every Great Friends game shares, in pure Rust.
+# GFG-Engine (Great Friends Games): the engine and game systems every Great Friends game shares, in pure Rust.
 # Games (XRPG and its RPG, ObliterHex, the games after them) take this repository as a git
 # submodule and depend on its crates by path; nothing here names a game. The plan for what moves
 # here, and in what order, is Docs/ENGINE_AUDIT.md in the GreatFriendsGames repository.
@@ -26,7 +26,7 @@ exclude = ["libs", "clipper2-rust"]
 version = "0.1.0"
 edition = "2021"
 authors = ["Lars Brubaker"]
-repository = "https://github.com/larsbrubaker/GFG"
+repository = "https://github.com/larsbrubaker/GFG-Engine"
 publish = false
 
 # Nothing lands half-built: a `todo!()` or `unimplemented!()` is a stub, so clippy refuses both.

@@ -1,4 +1,4 @@
-# GFG
+# GFG-Engine
 
 The shared engine for every Great Friends Games game (crates `gfg-*`). Games, starting with XRPG
 and ObliterHex, take it as a submodule.

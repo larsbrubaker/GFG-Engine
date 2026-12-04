@@ -1,4 +1,4 @@
-# GFG
+# GFG-Engine
 
 The engine and game systems every **Great Friends Games** game shares, in pure Rust. Games take
 this repository as a git submodule; nothing here names a game.
@@ -17,11 +17,11 @@ repository's `Docs/ENGINE_AUDIT.md`.
 Install [Rust](https://rustup.rs) and [Git LFS](https://git-lfs.com) (test fixtures). Then:
 
 ```bash
-git clone --recurse-submodules https://github.com/larsbrubaker/GFG.git
+git clone --recurse-submodules https://github.com/larsbrubaker/GFG-Engine.git
 ```
 
 ```bash
-cd GFG && scripts/setup.sh
+cd GFG-Engine && scripts/setup.sh
 ```
 
 ```bash

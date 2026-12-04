@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The gate run for GFG: the one command that must pass before anything lands on main, and what
+# The gate run for GFG-Engine: the one command that must pass before anything lands on main, and what
 # CI runs. Each step is timed; the first failure stops the run.
 #   fmt     cargo fmt --check for every member (never our libraries in libs/)
 #   clippy  cargo clippy --workspace --all-targets -- -D warnings
