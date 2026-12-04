@@ -1,14 +1,19 @@
-//! The GPU side of a scene. `SceneRenderer` holds this frame's `Scene` and, once it has a
-//! device, the pipeline, the shapes' meshes, a growing instance buffer per shape and an
-//! off-screen picture with depth. `render` (agg-gui-wgpu's custom render hook) draws each
-//! shape's instances in one instanced draw into the picture, then copies the picture into the
-//! frame at the widget's rectangle. `paint_scene`, called from a widget's paint, queues that.
+//! The GPU side of a scene. `SceneRenderer` holds this frame's `Scene`, the models a game gave
+//! it (`add_model`, once each, answering the `ModelId` instances name them by) and, once it has
+//! a device, the pipelines, the shapes' meshes, the models' buffers and textures (`model_gpu`),
+//! a growing instance buffer per shape and per model, and an off-screen picture with depth.
+//! `render` (agg-gui-wgpu's custom render hook) draws each shape's instances in one instanced
+//! draw, then each model's (one draw per part), into the picture, then copies the picture into
+//! the frame at the widget's rectangle. `paint_scene`, called from a widget's paint, queues that.
 //!
 //! Everything GPU is made on first use and made again when the device changes (a lost device
-//! rebuilt, `device_generation`) or the frame's colour format does. Only what WebGL2 has is
-//! used: per-instance vertex attributes (a model matrix, a normal matrix and a colour: ten
-//! attributes in all, under WebGL2's sixteen), one uniform buffer, 16-bit indices. When the
-//! frame's format is not an sRGB one, the shader encodes its linear light to sRGB itself.
+//! rebuilt, `device_generation`) or the frame's colour format does; a model is uploaded the
+//! first frame after it is added, and again after such a change, so the renderer keeps each
+//! `Model` it was given. Only what WebGL2 has is used: per-instance vertex attributes (a model
+//! matrix, a normal matrix and a colour: ten attributes for a shape, twelve for a model, under
+//! WebGL2's sixteen), the scene's one uniform buffer (and a material's, for a model), 16-bit
+//! indices. When the frame's format is not an sRGB one, the shaders encode their linear light to
+//! sRGB themselves.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,20 +24,27 @@ use agg_gui_wgpu::{SsaaFramebuffer, WgpuCustomRender, WgpuCustomRenderCtx, WgpuG
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3, Vec3};
 
-use crate::scene::Scene;
+use crate::model::Model;
+use crate::model_gpu::{GpuModel, ModelPipeline};
+use crate::scene::{Drawn, Instance, ModelId, Scene};
 use crate::shape::Shape;
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-const SHADER: &str = "
+/// The scene's uniforms (`Uniforms`), in front of both shaders.
+pub(crate) const UNIFORMS_WGSL: &str = "
 struct U {
     view_proj: mat4x4<f32>,
     sun_dir: vec4<f32>,
     sun: vec4<f32>,
     sky: vec4<f32>,
     ground: vec4<f32>,
+    eye: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> u: U;
+";
+
+pub(crate) const SHAPE_SHADER: &str = "
 
 struct VIn {
     @location(0) pos: vec3<f32>,
@@ -84,6 +96,8 @@ struct Uniforms {
     sun: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
+    /// The camera's eye, for a model's highlights.
+    eye: [f32; 4],
 }
 
 /// One instance as the vertex buffer holds it: 32 floats, 128 bytes.
@@ -95,7 +109,26 @@ struct InstanceData {
     color: [f32; 4],
 }
 
-const INSTANCE_BYTES: u64 = std::mem::size_of::<InstanceData>() as u64;
+pub(crate) const INSTANCE_BYTES: u64 = std::mem::size_of::<InstanceData>() as u64;
+
+impl InstanceData {
+    fn of(i: &Instance) -> InstanceData {
+        let m3 = Mat3::from_mat4(i.model);
+        let normal = if m3.determinant().abs() > 1e-12 {
+            m3.inverse().transpose()
+        } else {
+            Mat3::IDENTITY
+        };
+        let n = normal.to_cols_array();
+        InstanceData {
+            model: i.model.to_cols_array(),
+            normal: [
+                n[0], n[1], n[2], 0.0, n[3], n[4], n[5], 0.0, n[6], n[7], n[8], 0.0,
+            ],
+            color: i.color.extend(i.glow).to_array(),
+        }
+    }
+}
 
 struct MeshBuffers {
     vertices: wgpu::Buffer,
@@ -103,9 +136,38 @@ struct MeshBuffers {
     count: u32,
 }
 
-struct InstanceBuffer {
-    buffer: wgpu::Buffer,
+pub(crate) struct InstanceBuffer {
+    pub(crate) buffer: wgpu::Buffer,
     capacity: u64,
+}
+
+/// Writes `data` into `slot`'s buffer, first growing it (the old one retired) when it is too
+/// small. Nothing for no data.
+fn fill_instances(
+    ctx: &mut WgpuCustomRenderCtx<'_>,
+    slot: &mut Option<InstanceBuffer>,
+    data: &[InstanceData],
+) {
+    if data.is_empty() {
+        return;
+    }
+    let bytes = data.len() as u64 * INSTANCE_BYTES;
+    if slot.as_ref().is_none_or(|b| b.capacity < bytes) {
+        let capacity = bytes.next_power_of_two().max(INSTANCE_BYTES * 64);
+        let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("gfg_scene_instances"),
+            size: capacity,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        if let Some(old) = slot.replace(InstanceBuffer { buffer, capacity }) {
+            ctx.retire_buffer(old.buffer);
+        }
+    }
+    if let Some(b) = slot.as_ref() {
+        ctx.queue
+            .write_buffer(&b.buffer, 0, bytemuck::cast_slice(data));
+    }
 }
 
 struct Gpu {
@@ -116,6 +178,9 @@ struct Gpu {
     bind_group: wgpu::BindGroup,
     meshes: Vec<MeshBuffers>,
     instances: Vec<Option<InstanceBuffer>>,
+    model_pipeline: ModelPipeline,
+    /// `SceneRenderer::models` uploaded so far, in the same order.
+    models: Vec<GpuModel>,
     picture: Option<SsaaFramebuffer>,
 }
 
@@ -123,6 +188,8 @@ struct Gpu {
 pub struct SceneRenderer {
     scene: Option<Scene>,
     supersample: u32,
+    /// By `ModelId`: kept to upload again after a device change.
+    models: Vec<Model>,
     gpu: Option<Gpu>,
 }
 
@@ -138,6 +205,7 @@ impl SceneRenderer {
         SceneRenderer {
             scene: None,
             supersample: 1,
+            models: Vec::new(),
             gpu: None,
         }
     }
@@ -150,6 +218,18 @@ impl SceneRenderer {
     /// The scene last set.
     pub fn scene(&self) -> Option<&Scene> {
         self.scene.as_ref()
+    }
+
+    /// Takes `model` (`Model::from_glb`) to draw wherever an instance names the answer; it goes
+    /// to the GPU the next frame. Add each model once, when a game loads, not per frame.
+    pub fn add_model(&mut self, model: Model) -> ModelId {
+        self.models.push(model);
+        ModelId(self.models.len() as u32 - 1)
+    }
+
+    /// The model `id` names, if this renderer holds it.
+    pub fn model(&self, id: ModelId) -> Option<&Model> {
+        self.models.get(id.0 as usize)
     }
 
     /// Draw `scale` times the pixels across and down (1 to 4) and shrink, for smoother edges at
@@ -217,7 +297,7 @@ impl Gpu {
     ) -> Gpu {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gfg_scene"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{UNIFORMS_WGSL}{SHAPE_SHADER}").into()),
         });
         let layout_entry = wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -364,6 +444,7 @@ impl Gpu {
                 }
             })
             .collect();
+        let model_pipeline = ModelPipeline::new(device, queue, format, &bgl);
         Gpu {
             generation,
             format,
@@ -372,6 +453,8 @@ impl Gpu {
             bind_group,
             meshes,
             instances: Shape::ALL.iter().map(|_| None).collect(),
+            model_pipeline,
+            models: Vec::new(),
             picture: None,
         }
     }
@@ -401,6 +484,10 @@ impl WgpuCustomRender for SceneRenderer {
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
+        for model in &self.models[gpu.models.len()..] {
+            let uploaded = GpuModel::upload(ctx.device, ctx.queue, &gpu.model_pipeline, model);
+            gpu.models.push(uploaded);
+        }
         let scale = self.supersample.max(1);
         let (pw, ph) = ((w as u32 * scale).max(1), (h as u32 * scale).max(1));
         let picture = gpu.picture.get_or_insert_with(|| {
@@ -420,56 +507,33 @@ impl WgpuCustomRender for SceneRenderer {
                 .to_array(),
             sky: l.sky.extend(0.0).to_array(),
             ground: l.ground.extend(0.0).to_array(),
+            eye: scene.camera.eye.extend(1.0).to_array(),
         };
         ctx.queue
             .write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&uniforms));
 
-        // Each shape's instances, in one buffer each.
+        // Each shape's instances, then each model's, in one buffer each.
         let mut counts = [0u32; 3];
         for shape in Shape::ALL {
             let data: Vec<InstanceData> = scene
                 .instances
                 .iter()
-                .filter(|i| i.shape == shape)
-                .map(|i| {
-                    let m3 = Mat3::from_mat4(i.model);
-                    let normal = if m3.determinant().abs() > 1e-12 {
-                        m3.inverse().transpose()
-                    } else {
-                        Mat3::IDENTITY
-                    };
-                    let n = normal.to_cols_array();
-                    InstanceData {
-                        model: i.model.to_cols_array(),
-                        normal: [
-                            n[0], n[1], n[2], 0.0, n[3], n[4], n[5], 0.0, n[6], n[7], n[8], 0.0,
-                        ],
-                        color: i.color.extend(i.glow).to_array(),
-                    }
-                })
+                .filter(|i| i.drawn == Drawn::Shape(shape))
+                .map(InstanceData::of)
                 .collect();
             counts[shape.index()] = data.len() as u32;
-            if data.is_empty() {
-                continue;
-            }
-            let bytes = data.len() as u64 * INSTANCE_BYTES;
-            let slot = &mut gpu.instances[shape.index()];
-            if slot.as_ref().is_none_or(|b| b.capacity < bytes) {
-                let capacity = bytes.next_power_of_two().max(INSTANCE_BYTES * 64);
-                let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("gfg_scene_instances"),
-                    size: capacity,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                if let Some(old) = slot.replace(InstanceBuffer { buffer, capacity }) {
-                    ctx.retire_buffer(old.buffer);
+            fill_instances(&mut ctx, &mut gpu.instances[shape.index()], &data);
+        }
+        let mut by_model: Vec<Vec<InstanceData>> = vec![Vec::new(); gpu.models.len()];
+        for i in &scene.instances {
+            if let Drawn::Model(id) = i.drawn {
+                if let Some(list) = by_model.get_mut(id.0 as usize) {
+                    list.push(InstanceData::of(i));
                 }
             }
-            if let Some(b) = slot.as_ref() {
-                ctx.queue
-                    .write_buffer(&b.buffer, 0, bytemuck::cast_slice(&data));
-            }
+        }
+        for (model, data) in gpu.models.iter_mut().zip(&by_model) {
+            fill_instances(&mut ctx, &mut model.instances, data);
         }
 
         let bg = encode(scene.background, needs_encoding);
@@ -522,6 +586,13 @@ impl WgpuCustomRender for SceneRenderer {
                 pass.set_vertex_buffer(1, inst.buffer.slice(..u64::from(n) * INSTANCE_BYTES));
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..mesh.count, 0, 0..n);
+            }
+            if by_model.iter().any(|d| !d.is_empty()) {
+                pass.set_pipeline(gpu.model_pipeline.pipeline());
+                pass.set_bind_group(0, &gpu.bind_group, &[]);
+                for (model, data) in gpu.models.iter().zip(&by_model) {
+                    model.draw(&mut pass, data.len() as u32);
+                }
             }
         }
         picture.blit_downsample_in(&mut ctx, scale);

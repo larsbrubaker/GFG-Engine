@@ -1,10 +1,11 @@
-# gfg-scene: a lean 3D scene for phones: instanced boxes, cylinders and domes, lit by a sun and a
-# sky, seen by a camera (a north-up follow camera among them), drawn inside an agg-gui frame
-# through agg-gui-wgpu's custom render hook. It needs nothing WebGL2 lacks (no storage buffers,
-# no compute), so it runs in every phone browser. The camera and shape math test without a GPU.
+# gfg-scene: a lean 3D scene for phones: instanced boxes, cylinders and domes and textured models
+# read from glb files, lit by a sun and a sky, seen by a camera (a north-up follow camera among
+# them), drawn inside an agg-gui frame through agg-gui-wgpu's custom render hook. It needs nothing
+# WebGL2 lacks (no storage buffers, no compute), so it runs in every phone browser. The camera,
+# shape and model-loading code tests without a GPU.
 [package]
 name = "gfg-scene"
-description = "GFG's lean 3D scene renderer: instanced shapes, sun and sky, follow camera, WebGL2-safe"
+description = "GFG's lean 3D scene renderer: instanced shapes and glb models, sun and sky, follow camera, WebGL2-safe"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true
@@ -19,9 +20,17 @@ bytemuck = { workspace = true }
 glam = { workspace = true }
 # A camera's settings are a game's data.
 serde = { workspace = true }
+# Models from glb files: the glTF reader, and gfg-anim's checked parse and accessor checks, so a
+# damaged file is refused in words, never a panic (one reader for the whole engine).
+gltf = { workspace = true }
+gfg-anim = { workspace = true }
+zune-jpeg = { workspace = true }
+png = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+# Checks the shaders compile to WebGL2's GLSL ES 3.0, without a GPU.
+naga = { workspace = true, features = ["wgsl-in", "glsl-out"] }
 
 [lints]
 workspace = true

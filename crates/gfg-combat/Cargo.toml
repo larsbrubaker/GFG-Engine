@@ -1,0 +1,23 @@
+# gfg-combat: a deterministic arena fight. A fighter walks (its game moves it) with weapons that
+# pick their own targets, a swarm spawns around it and closes in, kills drop salvage that a
+# magnet pulls into a hold, and a haven heals the fighter and unloads its hold. Fixed ticks,
+# f64 in a stable order, seeded chance: the same steps give the same fight on every machine.
+[package]
+name = "gfg-combat"
+description = "GFG's deterministic arena fight: auto-firing weapons, swarms, salvage, a haven"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+gfg-math = { workspace = true }
+# Specs (a weapon's range, a foe's speed) are a game's data, read from its files.
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

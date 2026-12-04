@@ -6,7 +6,10 @@
 //! - `angle`: `Angle`, an exact facing in whole hundredths of a degree, with the sine and cosine
 //!   every machine computes alike, the facing a vector points, and the turn from one facing
 //!   toward another by at most a step (`Angle::turned_toward`).
+//! - `rng`: `Rng`, the seeded generator that is a simulation's only source of chance.
 
 pub mod angle;
+pub mod rng;
 
 pub use angle::{Angle, FULL_TURN};
+pub use rng::Rng;

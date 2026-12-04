@@ -1,11 +1,23 @@
 //! Procedural legs for a many-legged walker (a hexapod tank, a spider, a crab): the simulation
 //! moves a body, and `Gait` places the feet. A planted foot stays where it landed while the
-//! body moves over it; when it falls too far behind where it would rest, it steps, lifting in an
-//! arc and landing ahead of the body, so the legs keep up at any speed and turn. Legs step in
-//! groups (a hexapod's two tripods): only one group is in the air at a time, so the body always
-//! stands on the other. Standing still, any foot left out of place steps home, so a stopped
-//! walker settles into its rest stance. Knees are placed by `two_bone`, bent toward a hint (up
-//! and out, for a spider's high knees).
+//! body moves over it; before the body's motion carries it out of its room, it steps, lifting in
+//! an arc and landing ahead, so the legs keep up at any speed and turn. Legs step in groups (a
+//! hexapod's two tripods): only one group is in the air at a time, so the body always stands on
+//! the other. Standing still, any foot left out of place steps home, so a stopped walker settles
+//! into its rest stance. Knees are placed by `two_bone`, bent toward a hint (up and out, for a
+//! spider's high knees).
+//!
+//! **Legs never pass through each other.** Each foot has a room (`room`): a wedge seen from its
+//! hip, sized when the gait is made so that no two legs come within the gait's `clearance`
+//! while their feet are in their rooms. A foot is kept in its room at all times: it lands inside
+//! it, a planted foot steps before the body's motion carries it out, a group lifts early when
+//! waiting would leave the other group's planted feet no time to stand through its step, and a
+//! step is quickened (never below `min_step_time`) when the planted feet's time runs short. So
+//! a fast turn makes more, quicker steps rather than crossed legs. The gait looks ahead with
+//! both the turn and velocity it is told and those it measures between frames, and moves on in
+//! small steps however long a frame is, so an uneven frame or a sudden reversal does not catch
+//! it out. A foot in the air travels in the body's frame, from where it lifted to where it will
+//! land, so it stays in its room while the body turns under it.
 //!
 //! `posture` carries the body over the legs: it rises, lowers, pitches and rolls on springs
 //! (weight shift, inertia, the ground under the feet, an asked-for crouch), and its body matrix is
@@ -16,10 +28,12 @@
 //! yaw. This is presentation: `f32`, glam's types, and nothing the simulation reads.
 
 pub mod posture;
+mod room;
 
 pub use posture::{Posture, PostureSpec};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
+use room::{Motion, Room};
 
 /// One leg, in the body's frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,7 +53,8 @@ pub struct LegSpec {
 /// How the legs step.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GaitSpec {
-    /// Seconds a foot is in the air.
+    /// Seconds a foot is in the air, at most: a step is quicker when the body turns or moves
+    /// fast enough that the planted feet cannot stand through a full one.
     pub step_time: f32,
     /// How high a foot lifts at the top of its arc, metres.
     pub step_height: f32,
@@ -52,6 +67,12 @@ pub struct GaitSpec {
     /// How far ahead of its rest point a foot lands, as a share of the distance the body covers
     /// in one step (0.5 lands half a stride ahead, so the foot passes its rest point mid-stance).
     pub lead: f32,
+    /// The closest any two legs' centre lines (hip to knee to foot) may come, metres: a little
+    /// more than the legs are drawn thick. The rest stance must leave at least this much.
+    pub clearance: f32,
+    /// The quickest a step may be, seconds, lift to landing: how fast feet patter when the body
+    /// turns hard. Short enough that the planted feet can stand through it at the fastest turn.
+    pub min_step_time: f32,
 }
 
 /// Where the body stands now.
@@ -71,6 +92,16 @@ impl BodyPose {
     /// A body-frame point in the world, the yaw only (no body tilt).
     pub fn to_world(&self, local: Vec3) -> Vec3 {
         self.position + Quat::from_rotation_z(self.yaw) * local
+    }
+
+    /// A world point's place on the ground in the body's frame, top-down (yaw only).
+    fn seen_from(&self, world: Vec3) -> Vec2 {
+        Vec2::from_angle(-self.yaw).rotate((world - self.position).truncate())
+    }
+
+    /// A body-frame ground point in the world, top-down.
+    fn flat_world(&self, local: Vec2) -> Vec2 {
+        self.position.truncate() + Vec2::from_angle(self.yaw).rotate(local)
     }
 }
 
@@ -102,9 +133,15 @@ struct Foot {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Swing {
-    from: Vec3,
+    /// Where it lifted, in the body's frame (top-down), and the ground height there.
+    from: Vec2,
+    from_z: f32,
     /// 0 when it lifts, 1 when it lands.
     t: f32,
+    /// Seconds the whole step takes; shortened when the planted feet's time runs short.
+    duration: f32,
+    /// Whether it steps home (to its rest point) rather than ahead.
+    home: bool,
 }
 
 /// The feet of one walker (see the module header).
@@ -112,12 +149,29 @@ struct Swing {
 pub struct Gait {
     legs: Vec<LegSpec>,
     spec: GaitSpec,
+    rooms: Vec<Room>,
     feet: Vec<Foot>,
+    /// The body as the last update left it, to move on from in small steps and to measure its
+    /// motion by.
+    last: BodyPose,
 }
 
 /// Below this speed (metres a second) and turn (radians a second) the body counts as still.
 const STILL_SPEED: f32 = 0.05;
 const STILL_TURN: f32 = 0.05;
+
+/// The longest piece of a frame the gait moves on by at once, seconds, and the most pieces.
+const PIECE: f32 = 1.0 / 120.0;
+const MOST_PIECES: f32 = 32.0;
+
+/// The share of the planted feet's time left that a step may take: the rest is margin.
+const STEP_SHARE: f32 = 0.8;
+
+/// The share of its room a foot lands within, so it lands with room to spare on every side.
+const LAND_SHARE: f32 = 0.9;
+
+/// How far ahead the gait looks for a foot leaving its room, seconds.
+const HORIZON: f32 = 1.0;
 
 impl Gait {
     /// Legs standing at rest under a body at `pose`.
@@ -129,7 +183,14 @@ impl Gait {
                 swing: None,
             })
             .collect();
-        Gait { legs, spec, feet }
+        let rooms = room::rooms(&legs, spec.clearance.max(0.0), spec.trigger);
+        Gait {
+            legs,
+            spec,
+            rooms,
+            feet,
+            last: *pose,
+        }
     }
 
     /// The legs it was made with.
@@ -147,74 +208,216 @@ impl Gait {
     /// Moves the feet on by `dt` seconds for a body now at `pose`, on ground whose height at a
     /// point (east, north) is `ground`: each foot lands on the ground where it comes down, so on
     /// rubble and slopes the feet stand at their own heights and the body's posture
-    /// (`posture::Posture`) settles onto them.
+    /// (`posture::Posture`) settles onto them. A long frame is taken in short pieces, the body
+    /// carried between its last pose and this one.
     pub fn update_on(&mut self, dt: f32, pose: &BodyPose, ground: &dyn Fn(Vec2) -> f32) {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        let step_time = self.spec.step_time.max(1e-3);
-        // Feet in the air move on, toward where their rest point will be when they land.
-        for (leg, foot) in self.legs.iter().zip(self.feet.iter_mut()) {
+        let last = self.last;
+        let turned = wrap(pose.yaw - last.yaw);
+        let moved = (pose.position - last.position).truncate();
+        // The motion as measured over the frame: a game may ease or lag the rates it reports.
+        let measured = (dt > 0.0).then(|| (moved / dt, turned / dt));
+        let pieces = (dt / PIECE).ceil().clamp(1.0, MOST_PIECES) as u32;
+        let h = dt / pieces as f32;
+        for k in 1..=pieces {
+            let f = k as f32 / pieces as f32;
+            let at = if k == pieces {
+                *pose
+            } else {
+                BodyPose {
+                    position: last.position.lerp(pose.position, f),
+                    yaw: last.yaw + turned * f,
+                    velocity: last.velocity.lerp(pose.velocity, f),
+                    yaw_rate: last.yaw_rate + (pose.yaw_rate - last.yaw_rate) * f,
+                }
+            };
+            self.step(h, &at, measured, ground);
+        }
+        self.last = *pose;
+    }
+
+    /// One short piece of an update: `h` seconds, the body now at `pose`.
+    fn step(
+        &mut self,
+        h: f32,
+        pose: &BodyPose,
+        measured: Option<(Vec2, f32)>,
+        ground: &dyn Fn(Vec2) -> f32,
+    ) {
+        let into_body = Vec2::from_angle(-pose.yaw);
+        let told = Motion {
+            velocity: into_body.rotate(pose.velocity),
+            turn: pose.yaw_rate,
+        };
+        let mut motions = vec![told];
+        if let Some((v, w)) = measured {
+            motions.push(Motion {
+                velocity: into_body.rotate(v),
+                turn: w,
+            });
+        }
+        // How long each foot has before it must be off the ground: the worse of what the body
+        // says it is doing and what it was seen doing.
+        let time_left = |room: &Room, at: Vec2| {
+            motions
+                .iter()
+                .map(|m| room.time_left(at, m, HORIZON))
+                .fold(HORIZON, f32::min)
+        };
+        let planted_left: Vec<f32> = self
+            .rooms
+            .iter()
+            .zip(&self.feet)
+            .map(|(room, foot)| match foot.swing {
+                None => time_left(room, pose.seen_from(foot.at)),
+                Some(_) => f32::INFINITY,
+            })
+            .collect();
+        let standing_left = planted_left.iter().copied().fold(f32::INFINITY, f32::min);
+
+        // Feet in the air move on toward where they will land, quickened if the planted feet
+        // cannot stand through the rest of the step.
+        let quickest = self.spec.min_step_time.max(1e-3);
+        for ((leg, room), foot) in self.legs.iter().zip(&self.rooms).zip(self.feet.iter_mut()) {
             let Some(swing) = foot.swing.as_mut() else {
                 continue;
             };
-            swing.t = (swing.t + dt / step_time).min(1.0);
-            let ahead = (1.0 - swing.t) * step_time + self.spec.lead * step_time;
-            let target = landing(leg, pose, ahead, ground);
+            let left = (1.0 - swing.t) * swing.duration;
+            let allowed = standing_left * STEP_SHARE;
+            if left > allowed && swing.t < 1.0 {
+                let wanted = allowed / (1.0 - swing.t);
+                swing.duration = wanted.max(quickest.min(swing.duration));
+            }
+            swing.t = (swing.t + h / swing.duration.max(1e-3)).min(1.0);
+            let remaining = (1.0 - swing.t) * swing.duration;
+            let target = if swing.home {
+                leg.rest
+            } else {
+                landing(leg, room, &told, remaining, self.spec.lead * swing.duration)
+            };
+            let world = pose.flat_world(target);
+            let land_z = ground(world);
             let s = smoothstep(swing.t);
-            let mut at = swing.from.lerp(target, s);
-            at.z += self.spec.step_height * (std::f32::consts::PI * swing.t).sin();
             if swing.t >= 1.0 {
-                foot.at = target;
+                foot.at = world.extend(land_z);
                 foot.swing = None;
             } else {
-                foot.at = at;
+                let flat = pose.flat_world(swing.from.lerp(target, s));
+                let z = swing.from_z
+                    + (land_z - swing.from_z) * s
+                    + self.spec.step_height * (std::f32::consts::PI * swing.t).sin();
+                foot.at = flat.extend(z);
             }
         }
         if self.feet.iter().any(|f| f.swing.is_some()) {
             return;
         }
-        // All feet down: the group furthest out of place steps, if it is out far enough.
-        let moving = pose.velocity.length() > STILL_SPEED || pose.yaw_rate.abs() > STILL_TURN;
-        let threshold = if moving {
-            self.spec.trigger
-        } else {
-            self.spec.settle
-        };
+
         let errors: Vec<f32> = self
             .legs
             .iter()
             .zip(&self.feet)
-            .map(|(leg, foot)| {
-                let home = pose.to_world(leg.rest.extend(0.0));
-                (foot.at - home).truncate().length()
-            })
+            .map(|(leg, foot)| (pose.seen_from(foot.at) - leg.rest).length())
             .collect();
         let groups = self.legs.iter().map(|l| l.group + 1).max().unwrap_or(0);
-        let worst = (0..groups)
-            .map(|g| {
-                let e = self
-                    .legs
-                    .iter()
-                    .zip(&errors)
-                    .filter(|(l, _)| l.group == g)
-                    .map(|(_, e)| *e)
-                    .fold(0.0_f32, f32::max);
-                (g, e)
-            })
-            .fold(None::<(usize, f32)>, |best, (g, e)| match best {
-                Some((_, be)) if be >= e => best,
-                _ => Some((g, e)),
-            });
-        if let Some((group, error)) = worst {
-            if error > threshold {
-                let small = self.spec.settle * 0.5;
-                for ((leg, foot), e) in self.legs.iter().zip(self.feet.iter_mut()).zip(&errors) {
-                    if leg.group == group && *e > small {
-                        foot.swing = Some(Swing {
-                            from: foot.at,
-                            t: 0.0,
-                        });
-                    }
+        let moving = motions
+            .iter()
+            .any(|m| m.velocity.length() > STILL_SPEED || m.turn.abs() > STILL_TURN);
+        let small = self.spec.settle * 0.5;
+        if !moving {
+            // Still: the group furthest out of place steps home, if it is out far enough.
+            let worst = (0..groups).map(|g| (g, self.group_max(g, &errors))).fold(
+                None::<(usize, f32)>,
+                |best, (g, e)| match best {
+                    Some((_, be)) if be >= e => best,
+                    _ => Some((g, e)),
+                },
+            );
+            if let Some((group, error)) = worst {
+                if error > self.spec.settle {
+                    self.raise(group, pose, &errors, small, self.spec.step_time, true);
                 }
+            }
+            return;
+        }
+
+        // Moving: how long a foot standing where it would land could stand, for each leg; a step
+        // takes a share of that, so the other group can stand through it.
+        let fresh: Vec<f32> = self
+            .legs
+            .iter()
+            .zip(&self.rooms)
+            .map(|(leg, room)| {
+                let land = landing(leg, room, &told, 0.0, self.spec.lead * self.spec.step_time);
+                time_left(room, land)
+            })
+            .collect();
+        // The group to step: the one whose feet must leave their rooms soonest, and of those
+        // (a sudden reversal can leave both out) the one standing furthest out of place.
+        let mut pick: Option<(usize, (f32, f32), f32)> = None;
+        for g in 0..groups {
+            let mine = |i: &usize| self.legs[*i].group == g;
+            let own = (0..self.legs.len())
+                .filter(mine)
+                .map(|i| planted_left[i])
+                .fold(f32::INFINITY, f32::min);
+            let others = (0..self.legs.len())
+                .filter(|i| !mine(i))
+                .map(|i| planted_left[i])
+                .fold(f32::INFINITY, f32::min);
+            let others_fresh = (0..self.legs.len())
+                .filter(|i| !mine(i))
+                .map(|i| fresh[i])
+                .fold(HORIZON, f32::min);
+            let wanted =
+                (others_fresh * STEP_SHARE).clamp(quickest, self.spec.step_time.max(quickest));
+            // Step now if a foot of this group is about to leave its room, or if waiting any
+            // longer would leave the others too little time to stand through the step.
+            let due = own <= h.max(1e-4) || others <= wanted / STEP_SHARE + h;
+            let lifts = (0..self.legs.len()).any(|i| mine(&i) && errors[i] > small);
+            let urgency = (own, -self.group_max(g, &errors));
+            if due && lifts && pick.is_none_or(|(_, best, _)| urgency < best) {
+                let duration = (others * STEP_SHARE).clamp(quickest, wanted.max(quickest));
+                pick = Some((g, urgency, duration));
+            }
+        }
+        if let Some((group, _, duration)) = pick {
+            // Every foot of the group steps, even one standing near its rest point, so the
+            // group stays together and no foot is left behind to run out of room on its own.
+            self.raise(group, pose, &errors, -1.0, duration, false);
+        }
+    }
+
+    /// The furthest any foot of `group` stands from its rest point.
+    fn group_max(&self, group: usize, errors: &[f32]) -> f32 {
+        self.legs
+            .iter()
+            .zip(errors)
+            .filter(|(l, _)| l.group == group)
+            .map(|(_, e)| *e)
+            .fold(0.0_f32, f32::max)
+    }
+
+    /// Lifts every foot of `group` further than `small` from its rest point, for a step of
+    /// `duration` seconds.
+    fn raise(
+        &mut self,
+        group: usize,
+        pose: &BodyPose,
+        errors: &[f32],
+        small: f32,
+        duration: f32,
+        home: bool,
+    ) {
+        for ((leg, foot), e) in self.legs.iter().zip(self.feet.iter_mut()).zip(errors) {
+            if leg.group == group && *e > small {
+                foot.swing = Some(Swing {
+                    from: pose.seen_from(foot.at),
+                    from_z: foot.at.z,
+                    t: 0.0,
+                    duration,
+                    home,
+                });
             }
         }
     }
@@ -258,10 +461,7 @@ impl Gait {
             .zip(&self.feet)
             .map(|(leg, foot)| {
                 let hip = body.transform_point3(leg.hip);
-                let mut out = hip - centre;
-                out.z = 0.0;
-                let bend = out.normalize_or_zero() + Vec3::Z * 1.5;
-                let knee = two_bone(hip, foot.at, leg.upper, leg.lower, bend);
+                let knee = two_bone(hip, foot.at, leg.upper, leg.lower, bend(hip, centre));
                 LegPose {
                     hip,
                     knee,
@@ -273,17 +473,27 @@ impl Gait {
     }
 }
 
-/// Where a leg's rest point will be `ahead` seconds from now, if the body keeps its velocity
-/// and turn, on the ground there.
-fn landing(leg: &LegSpec, pose: &BodyPose, ahead: f32, ground: &dyn Fn(Vec2) -> f32) -> Vec3 {
-    let later = BodyPose {
-        position: pose.position + (pose.velocity * ahead).extend(0.0),
-        yaw: pose.yaw + pose.yaw_rate * ahead,
-        ..*pose
-    };
-    let mut at = later.to_world(leg.rest.extend(0.0));
-    at.z = ground(at.truncate());
-    at
+/// The way a knee bends: up, and out from the body's centre.
+fn bend(hip: Vec3, centre: Vec3) -> Vec3 {
+    let mut out = hip - centre;
+    out.z = 0.0;
+    out.normalize_or_zero() + Vec3::Z * 1.5
+}
+
+/// Where a foot in the air lands, in the body's frame as it will be when it lands `remaining`
+/// seconds from now: its rest point carried `ahead` seconds on by the body's motion (so it lands
+/// ahead, and the body walks over it), kept inside its room.
+fn landing(leg: &LegSpec, room: &Room, motion: &Motion, remaining: f32, ahead: f32) -> Vec2 {
+    // The rest point `ahead` seconds after landing, seen from the body as it lands.
+    let velocity = Vec2::from_angle(-motion.turn * remaining).rotate(motion.velocity);
+    let at = Vec2::from_angle(motion.turn * ahead).rotate(leg.rest) + velocity * ahead;
+    room.clamp(at, LAND_SHARE)
+}
+
+/// An angle brought into -pi..pi.
+fn wrap(a: f32) -> f32 {
+    let t = std::f32::consts::TAU;
+    (a + std::f32::consts::PI).rem_euclid(t) - std::f32::consts::PI
 }
 
 fn smoothstep(t: f32) -> f32 {

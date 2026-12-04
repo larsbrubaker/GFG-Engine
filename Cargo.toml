@@ -26,6 +26,7 @@ members = [
     "crates/gfg-anim",
     "crates/gfg-pathing",
     "crates/gfg-mcp",
+    "crates/gfg-combat",
 ]
 exclude = ["libs", "clipper2-rust", "agg-gui", "agg-rust", "tess2-rust"]
 
@@ -47,16 +48,23 @@ undocumented_unsafe_blocks = "deny"
 [workspace.dependencies]
 glam = { version = "0.30", default-features = false, features = ["std"] }
 wgpu = { version = "29", default-features = false, features = ["wgsl"] }
+# wgpu's own shader translator, for tests that check a shader compiles to WebGL2's GLSL ES 3.0
+# without a GPU; the same version wgpu uses.
+naga = { version = "29", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 agg-gui = { version = "0.7.13", default-features = false }
 agg-gui-wgpu = { version = "0.9.1", default-features = false }
 gltf = { version = "1", default-features = false, features = ["utils", "names", "extras", "KHR_materials_emissive_strength"] }
+# A glb's textures: JPEG (a generated model's, a fifth the bytes) and PNG, both pure Rust.
+zune-jpeg = "0.5"
+png = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 spade = { version = "2.15", default-features = false, features = ["std"] }
 clipper2-rust = "1.3.0"
 gfg-math = { path = "crates/gfg-math" }
 gfg-drive = { path = "crates/gfg-drive" }
+gfg-combat = { path = "crates/gfg-combat" }
 gfg-scene = { path = "crates/gfg-scene" }
 gfg-anim = { path = "crates/gfg-anim" }
 gfg-pathing = { path = "crates/gfg-pathing" }

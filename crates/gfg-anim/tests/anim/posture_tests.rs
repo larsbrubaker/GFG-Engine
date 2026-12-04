@@ -29,6 +29,8 @@ fn gait_spec() -> GaitSpec {
         trigger: 0.5,
         settle: 0.08,
         lead: 0.5,
+        clearance: 0.25,
+        min_step_time: 0.05,
     }
 }
 
