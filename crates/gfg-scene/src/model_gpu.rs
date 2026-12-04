@@ -3,8 +3,10 @@
 //! as textures with their mip chains (`Texture::mip_chain`), and a material bind group per part.
 //! A part with no texture of a kind binds a one-pixel default instead (white base, a flat normal,
 //! white ORM so the factors stand alone, white emissive so the factor stands alone), so the
-//! shader never branches. Every instance of a model is one instanced draw per part, from the
-//! model's own instance buffer, in the same `InstanceData` layout the shapes use.
+//! shader never branches on a texture. Every instance of a model is one instanced draw per part,
+//! from the model's own instance buffer, in the same `InstanceData` layout the shapes use; each
+//! part also keeps its hull (positions and outline normals) for the outline pass, which draws
+//! the outlined instances' range again per part (`draw_outline`, with `outline.rs`'s pipelines).
 //!
 //! The budget against WebGL2: 12 vertex attributes of 16 (position, normal, uv, tangent; a
 //! model matrix, a normal matrix and a colour per instance), two vertex buffers, two uniform
@@ -16,11 +18,13 @@ use std::collections::BTreeMap;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::batch::INSTANCE_BYTES;
 use crate::model::{Material, Model};
-use crate::renderer::{InstanceBuffer, DEPTH_FORMAT, INSTANCE_BYTES, UNIFORMS_WGSL};
+use crate::outline::upload_hull;
+use crate::renderer::{shader_source, InstanceBuffer, DEPTH_FORMAT};
 use crate::texture::Texture;
 
-/// The shader's body; the scene's uniforms go in front (`UNIFORMS_WGSL`).
+/// The shader's body; the uniforms and style go in front (`renderer::shader_source`).
 const MODEL_WGSL: &str = include_str!("model.wgsl");
 
 /// A part's material as the shader's `M` holds it: 12 floats, 48 bytes.
@@ -85,6 +89,8 @@ struct GpuPart {
     indices: wgpu::Buffer,
     count: u32,
     bind_group: wgpu::BindGroup,
+    /// Positions and outline normals, for the outline pass.
+    hull: wgpu::Buffer,
 }
 
 /// A model on the GPU, and the buffer its instances are written to each frame.
@@ -150,7 +156,7 @@ impl ModelPipeline {
         format: wgpu::TextureFormat,
         scene_layout: &wgpu::BindGroupLayout,
     ) -> ModelPipeline {
-        let source = format!("{UNIFORMS_WGSL}{MODEL_WGSL}");
+        let source = shader_source(MODEL_WGSL);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gfg_scene_model"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -394,11 +400,14 @@ impl GpuModel {
                         usage: wgpu::BufferUsages::INDEX,
                     },
                 );
+                let positions: Vec<[f32; 3]> = part.vertices.iter().map(|v| v.position).collect();
+                let normals: Vec<[f32; 3]> = part.vertices.iter().map(|v| v.normal).collect();
                 GpuPart {
                     vertices,
                     indices,
                     count: part.indices.len() as u32,
                     bind_group,
+                    hull: upload_hull(device, queue, &positions, &normals),
                 }
             })
             .collect();
@@ -425,19 +434,43 @@ impl GpuModel {
             pass.draw_indexed(0..part.count, 0, 0..count);
         }
     }
+
+    /// Draws the hulls of instances `range` of the `count` in this model's instance buffer, one
+    /// draw per part. An outline pipeline and the scene's bind group must already be set.
+    pub(crate) fn draw_outline(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        count: u32,
+        range: std::ops::Range<u32>,
+    ) {
+        let Some(inst) = self.instances.as_ref() else {
+            return;
+        };
+        if range.is_empty() || range.end > count {
+            return;
+        }
+        pass.set_vertex_buffer(1, inst.buffer.slice(..u64::from(count) * INSTANCE_BYTES));
+        for part in &self.parts {
+            pass.set_vertex_buffer(0, part.hull.slice(..));
+            pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint16);
+            pass.draw_indexed(0..part.count, 0, range.clone());
+        }
+    }
 }
 
-/// Both shaders, without a GPU: each parses and validates, and each entry point translates to
-/// GLSL ES 3.0, what WebGL2 runs, within its limits.
+/// Every shader, without a GPU: each (with the uniforms and the style's shading in front)
+/// parses and validates, and each entry point translates to GLSL ES 3.0, what WebGL2 runs,
+/// within its limits.
 #[cfg(test)]
 mod tests {
     use naga::back::glsl;
 
     use super::MODEL_WGSL;
-    use crate::renderer::{SHAPE_SHADER, UNIFORMS_WGSL};
+    use crate::outline::OUTLINE_WGSL;
+    use crate::renderer::{shader_source, SHAPE_SHADER};
 
     fn to_webgl2(body: &str, attributes: usize) {
-        let source = format!("{UNIFORMS_WGSL}{body}");
+        let source = shader_source(body);
         let module = naga::front::wgsl::parse_str(&source).expect("the shader parses");
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
@@ -502,5 +535,10 @@ mod tests {
     #[test]
     fn the_model_shader_compiles_for_webgl2() {
         to_webgl2(MODEL_WGSL, 12);
+    }
+
+    #[test]
+    fn the_outline_shader_compiles_for_webgl2() {
+        to_webgl2(OUTLINE_WGSL, 9);
     }
 }

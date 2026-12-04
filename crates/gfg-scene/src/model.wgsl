@@ -1,14 +1,16 @@
 // gfg-scene's model shader: a model's parts, textured and lit by the scene's sun and sky, drawn
 // instanced by `model_gpu.rs` beside the shapes `renderer.rs` draws. The scene's uniforms (`U`,
-// group 0) are put in front of this text by `model_gpu.rs` from `renderer::UNIFORMS_WGSL`, so the
-// two pipelines read one buffer. Group 1 is a part's material: its factors and four textures
+// group 0) and the style's shading (`style::STYLE_WGSL`) are put in front of this text by
+// `model_gpu.rs` (`renderer::shader_source`), so every pipeline reads one buffer. Group 1 is a part's material: its factors and four textures
 // sharing one sampler (base colour and emissive sRGB, normal and ORM as data).
 //
 // Cheap enough for a mid-range phone at 60 frames a second: four texture reads, a sun with a
 // normalised Blinn-Phong highlight whose sharpness comes from roughness, the sky's hemisphere
 // light as ambient (darkened by occlusion), a reflection of the same hemisphere so metal is not
 // black, then the emissive added unlit. The instance's colour multiplies the base colour, and its
-// glow mixes toward that colour unlit, as a shape's does. 12 vertex attributes (4 per vertex, 8 per
+// glow mixes toward that colour unlit, as a shape's does. In cel style the sun's light is banded
+// and the ambient flat (`cel_light`), the highlight is cut hard where the lobe passes half its
+// height, and the hemisphere's reflection is its flat mean. 12 vertex attributes (4 per vertex, 8 per
 // instance) and 16 interpolated components, inside WebGL2's 16 and 60.
 
 struct M {
@@ -89,12 +91,20 @@ struct VOut {
     let power = clamp(2.0 / max(a * a, 1e-4) - 2.0, 1.0, 2048.0);
     let f0 = mix(vec3<f32>(0.04), albedo, metal);
     let spec = f0 * ((power + 8.0) / 8.0) * pow(ndh, power) * ndl;
-    let sky = mix(u.ground.rgb, u.sky.rgb, n.z * 0.5 + 0.5);
-    let r = reflect(-view, n);
-    let sky_seen = mix(u.ground.rgb, u.sky.rgb, r.z * 0.5 + 0.5);
     let diffuse = albedo * (1.0 - metal);
-    let lit = diffuse * (u.sun.rgb * ndl + sky * ao) + u.sun.rgb * spec
-        + f0 * sky_seen * ao * (1.0 - 0.5 * rough);
+    var lit: vec3<f32>;
+    if (cel_on()) {
+        let soft = max(u.style.z, 0.001) * 0.5;
+        let gloss = smoothstep(0.5 - soft, 0.5 + soft, pow(ndh, power)) * cel_band(dot(n, l));
+        lit = diffuse * cel_light(n, view, ao) + u.sun.rgb * f0 * gloss
+            + f0 * flat_ambient() * ao * (1.0 - 0.5 * rough);
+    } else {
+        let sky = mix(u.ground.rgb, u.sky.rgb, n.z * 0.5 + 0.5);
+        let r = reflect(-view, n);
+        let sky_seen = mix(u.ground.rgb, u.sky.rgb, r.z * 0.5 + 0.5);
+        lit = diffuse * (u.sun.rgb * ndl + sky * ao) + u.sun.rgb * spec
+            + f0 * sky_seen * ao * (1.0 - 0.5 * rough);
+    }
     let emissive = textureSample(emissive_tex, samp, v.uv).rgb * m.emissive.rgb;
     var c = mix(lit, albedo, v.color.a) + emissive;
     if (u.sun.w > 0.5) {

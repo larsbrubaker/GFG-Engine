@@ -1,7 +1,16 @@
-//! Readying a model's triangles for the GPU, on the CPU when a model loads: the tangent frame
-//! a normal map is read in (`compute_tangents`, for a part whose file gives none), and the
-//! splitting of a primitive too big for 16-bit indices into pieces that each fit
-//! (`split_for_u16`). `model` calls both; neither touches the GPU, so both test without one.
+//! Readying triangles for the GPU, on the CPU: the tangent frame a normal map is read in
+//! (`compute_tangents`, for a part whose file gives none), the splitting of a primitive too big
+//! for 16-bit indices into pieces that each fit (`split_for_u16`), and the directions the
+//! outline pass pushes each corner along (`outline_normals`). `model` calls the first two when a
+//! model loads; `shape` and `model_gpu` call the last when a mesh is uploaded. None touches the
+//! GPU, so all test without one.
+//!
+//! Outline normals: the outline is the mesh drawn again, its back faces only, each corner pushed
+//! out along a direction. Pushed along its shading normal, a hard edge tears open (a box
+//! corner's three vertices go three ways, leaving a gap in the hull). So every vertex at one
+//! position gets the same direction: the sum of the distinct shading normals found there, made
+//! unit length. Distinct, so a seam's copies of one normal (a round shape's closing column, a
+//! UV seam) count once. Where they cancel (a sheet with no thickness) a vertex keeps its own.
 //!
 //! Tangents follow glTF's convention: the tangent points along increasing u, and
 //! `cross(normal, tangent) * w` along the image's up, which is decreasing v (glTF's v runs down
@@ -17,9 +26,41 @@
 //! one piece, its vertices as they are; a larger one is cut, in triangle order, into pieces that
 //! each carry the vertices their triangles use (a vertex shared across a cut is copied into both).
 
+use std::collections::BTreeMap;
+
 use glam::Vec3;
 
 use crate::model::ModelVertex;
+
+/// One outline direction per vertex (see the header): every vertex within 0.1 mm of another
+/// gets the same, the unit sum of the distinct shading normals there, in first-seen order (the
+/// same result on every machine).
+pub fn outline_normals(positions: &[[f32; 3]], normals: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let key = |v: [f32; 3], scale: f32| v.map(|c| (c * scale).round() as i64);
+    // Per welded position: the distinct normals seen there (by a 1/1000 key) and their sum.
+    let mut at: BTreeMap<[i64; 3], (Vec<[i64; 3]>, Vec3)> = BTreeMap::new();
+    for (p, n) in positions.iter().zip(normals) {
+        let (seen, sum) = at.entry(key(*p, 1e4)).or_default();
+        let nk = key(*n, 1e3);
+        if !seen.contains(&nk) {
+            seen.push(nk);
+            *sum += Vec3::from_array(*n);
+        }
+    }
+    positions
+        .iter()
+        .zip(normals)
+        .map(|(p, n)| {
+            let own = Vec3::from_array(*n).normalize_or(Vec3::Z);
+            let summed = at.get(&key(*p, 1e4)).map_or(Vec3::ZERO, |(_, sum)| *sum);
+            if summed.length_squared() > 1e-6 {
+                summed.normalize().to_array()
+            } else {
+                own.to_array()
+            }
+        })
+        .collect()
+}
 
 /// The most vertices one piece of a model may index with 16 bits, 0xFFFF being WebGL2's
 /// primitive restart.

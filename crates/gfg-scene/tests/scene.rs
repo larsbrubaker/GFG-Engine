@@ -1,8 +1,11 @@
 //! gfg-scene without a GPU: the follow camera keeps north up, leans ahead, eases, and widens on
-//! a narrow screen; the shapes are closed, unit-sized and face outward; sRGB turns to linear.
+//! a narrow screen; the shapes are closed, sized as they say and face outward, the hexagonal
+//! prism's corners where they belong; every corner's outline normal is shared at its position
+//! and outside every face there, so a hull does not tear; the style defaults to lit, and an
+//! instance to outlined; sRGB turns to linear.
 
-use gfg_scene::{srgb, FollowCamera, FollowSpec, Shape};
-use glam::{Vec2, Vec3, Vec4};
+use gfg_scene::{srgb, Cel, FollowCamera, FollowSpec, Instance, Outline, Shape, Style};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 fn spec() -> FollowSpec {
     FollowSpec {
@@ -106,6 +109,142 @@ fn settings_that_cannot_work_are_refused() {
     assert_eq!(read, spec());
 }
 
+/// Where each shape says it reaches.
+fn bounds(shape: Shape) -> (Vec3, Vec3) {
+    let half = Vec3::splat(0.5);
+    match shape {
+        Shape::Box | Shape::Cylinder | Shape::Sphere => (-half, half),
+        Shape::Dome => (Vec3::new(-0.5, -0.5, 0.0), half),
+        // Flat faces toward ±x, √3/4 out; corners toward ±y, 0.5 out.
+        Shape::HexPrism => {
+            let x = 3f32.sqrt() / 4.0;
+            (Vec3::new(-x, -0.5, -0.5), Vec3::new(x, 0.5, 0.5))
+        }
+    }
+}
+
+#[test]
+fn every_shape_is_listed_once_at_its_index() {
+    assert_eq!(Shape::ALL.len(), 5);
+    for (i, shape) in Shape::ALL.into_iter().enumerate() {
+        assert_eq!(shape.index(), i, "{shape:?}");
+    }
+}
+
+#[test]
+fn the_hex_prism_has_its_corners_at_thirty_ninety_and_one_fifty_degrees() {
+    let m = Shape::HexPrism.mesh();
+    let mut corners: Vec<i64> = Vec::new();
+    for p in &m.positions {
+        let r = Vec2::new(p[0], p[1]).length();
+        if r < 1e-6 {
+            continue;
+        }
+        assert!(
+            (r - 0.5).abs() < 1e-5,
+            "every rim point is a corner at radius 0.5"
+        );
+        let degrees = (p[1].atan2(p[0]).to_degrees().round() as i64).rem_euclid(360);
+        if !corners.contains(&degrees) {
+            corners.push(degrees);
+        }
+    }
+    corners.sort_unstable();
+    // ±30°, ±90° and ±150°, counted 0 to 360.
+    assert_eq!(corners, [30, 90, 150, 210, 270, 330]);
+    // Flat-shaded: each side's normals point at its face's middle, one of them along +x.
+    let mut sides: Vec<i64> = m
+        .normals
+        .iter()
+        .filter(|n| n[2].abs() < 1e-6)
+        .map(|n| (n[1].atan2(n[0]).to_degrees().round() as i64).rem_euclid(360))
+        .collect();
+    sides.sort_unstable();
+    sides.dedup();
+    assert_eq!(sides, [0, 60, 120, 180, 240, 300]);
+    for (p, n) in m.positions.iter().zip(&m.normals) {
+        let (p, n) = (Vec3::from(*p), Vec3::from(*n));
+        if n.z.abs() < 1e-6 {
+            assert!(
+                (p.dot(n) - 3f32.sqrt() / 4.0).abs() < 1e-5,
+                "a side vertex lies on its face's plane: {p} {n}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_sphere_is_round_and_smooth() {
+    let m = Shape::Sphere.mesh();
+    for (p, n) in m.positions.iter().zip(&m.normals) {
+        let (p, n) = (Vec3::from(*p), Vec3::from(*n));
+        assert!((p.length() - 0.5).abs() < 1e-5, "{p} is on the sphere");
+        assert!(
+            (n - p * 2.0).length() < 1e-5,
+            "{n} points straight out from {p}"
+        );
+    }
+}
+
+#[test]
+fn outline_normals_are_shared_at_each_corner_and_outside_every_face_there() {
+    for shape in Shape::ALL {
+        let m = shape.mesh();
+        let outline = m.outline_normals();
+        assert_eq!(outline.len(), m.positions.len());
+        for (i, (p, o)) in m.positions.iter().zip(&outline).enumerate() {
+            let o = Vec3::from(*o);
+            assert!((o.length() - 1.0).abs() < 1e-5, "{shape:?}: unit length");
+            for (j, q) in m.positions.iter().enumerate() {
+                if (Vec3::from(*p) - Vec3::from(*q)).length() > 1e-6 {
+                    continue;
+                }
+                assert!(
+                    (o - Vec3::from(outline[j])).length() < 1e-5,
+                    "{shape:?}: vertices {i} and {j} share a position but not a direction"
+                );
+                assert!(
+                    o.dot(Vec3::from(m.normals[j])) > 0.1,
+                    "{shape:?}: the push at {p:?} goes inside a face"
+                );
+            }
+        }
+    }
+    // A box corner pushes along its diagonal.
+    let cube = Shape::Box.mesh();
+    for (p, o) in cube.positions.iter().zip(cube.outline_normals()) {
+        let diagonal = (Vec3::from(*p) * 2.0).normalize();
+        assert!((Vec3::from(o) - diagonal).length() < 1e-5);
+    }
+}
+
+#[test]
+fn the_style_is_lit_until_cel_is_chosen_and_instances_take_outlines() {
+    assert_eq!(Style::default(), Style::Lit);
+    assert_eq!(Style::Lit.outline(), None);
+    assert_eq!(gfg_scene::SceneRenderer::new().style(), Style::Lit);
+    let cel = Cel::default();
+    assert!(cel.bands >= 2 && cel.softness > 0.0 && cel.softness < 0.5);
+    assert_eq!(Style::cel(), Style::Cel(cel));
+    assert_eq!(Style::cel().outline(), Some(Outline::default()));
+    let no_line = Style::Cel(Cel {
+        outline: Outline {
+            width: 0.0,
+            ..Outline::default()
+        },
+        ..cel
+    });
+    assert_eq!(no_line.outline(), None, "a zero width draws no outline");
+    let mut renderer = gfg_scene::SceneRenderer::new();
+    renderer.set_style(Style::cel());
+    assert_eq!(renderer.style(), Style::cel());
+
+    let ground = Instance::new(Shape::HexPrism, Mat4::IDENTITY, Vec3::ONE);
+    assert!(ground.outline, "an instance is outlined by default");
+    assert!(!ground.without_outline().outline);
+    assert!(!ground.glowing(1.0).without_outline().outline);
+}
+
 #[test]
 fn every_shape_is_closed_unit_sized_and_faces_out() {
     for shape in Shape::ALL {
@@ -119,9 +258,10 @@ fn every_shape_is_closed_unit_sized_and_faces_out() {
             lo = lo.min(p);
             hi = hi.max(p);
         }
+        let (want_lo, want_hi) = bounds(shape);
         assert!(
-            (hi.x - lo.x - 1.0).abs() < 1e-5 && (hi.y - lo.y - 1.0).abs() < 1e-5,
-            "{shape:?}"
+            (lo - want_lo).abs().max_element() < 1e-5 && (hi - want_hi).abs().max_element() < 1e-5,
+            "{shape:?} spans {lo} to {hi}"
         );
         // Every triangle winds counter-clockwise seen from outside: its face normal agrees with
         // its vertices' normals.

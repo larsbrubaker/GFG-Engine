@@ -8,7 +8,7 @@ this repository as a git submodule; nothing here names a game.
 | `gfg-math` | Deterministic math: exact facings (`Angle`) whose sines are the same on every machine, and the seeded generator (`Rng`) |
 | `gfg-drive` | Movement input and the walker: floating touch stick, keys and gamepad into a deterministic walk |
 | `gfg-combat` | A deterministic arena fight: weapons that pick their own targets, a swarm, salvage and a hold, a haven that heals and unloads |
-| `gfg-scene` | A lean 3D scene renderer for phones: instanced shapes and textured glb models, sun and sky, follow camera, WebGL2-safe |
+| `gfg-scene` | A lean 3D scene renderer for phones: instanced shapes (box, cylinder, dome, sphere, hexagonal prism) and textured glb models, sun and sky, an optional anime cel style with inverted-hull outlines, follow camera, WebGL2-safe |
 | `gfg-anim` | Animation runtime: skeletons, clips, poses, skin matrices, faces, reaching and aiming, procedural many-legged gaits whose legs keep clear of each other |
 | `gfg-pathing` | Polygon pathing: MatterSlice's path finder and navigation meshes |
 | `gfg-mcp` | The MCP server a developer's AI client uses to see, change and test a running game |

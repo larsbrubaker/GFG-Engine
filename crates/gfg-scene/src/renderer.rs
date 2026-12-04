@@ -2,16 +2,20 @@
 //! it (`add_model`, once each, answering the `ModelId` instances name them by) and, once it has
 //! a device, the pipelines, the shapes' meshes, the models' buffers and textures (`model_gpu`),
 //! a growing instance buffer per shape and per model, and an off-screen picture with depth.
-//! `render` (agg-gui-wgpu's custom render hook) draws each shape's instances in one instanced
-//! draw, then each model's (one draw per part), into the picture, then copies the picture into
-//! the frame at the widget's rectangle. `paint_scene`, called from a widget's paint, queues that.
+//! `render` (agg-gui-wgpu's custom render hook) sorts the instances into batches (`batch`), draws
+//! each shape's instances in one instanced draw, then each model's (one draw per part), and, when
+//! the style outlines (`Style`), each outlined batch again as an inverted hull (`outline`), into
+//! the picture, then copies the picture into the frame at the widget's rectangle. `paint_scene`,
+//! called from a widget's paint, queues that. The renderer keeps its `Style` across frames
+//! (`set_style`); `Style::Lit`, the default, shades exactly as before styles were added.
 //!
 //! Everything GPU is made on first use and made again when the device changes (a lost device
 //! rebuilt, `device_generation`) or the frame's colour format does; a model is uploaded the
 //! first frame after it is added, and again after such a change, so the renderer keeps each
 //! `Model` it was given. Only what WebGL2 has is used: per-instance vertex attributes (a model
 //! matrix, a normal matrix and a colour: ten attributes for a shape, twelve for a model, under
-//! WebGL2's sixteen), the scene's one uniform buffer (and a material's, for a model), 16-bit
+//! WebGL2's sixteen; nine for the outline), the scene's one uniform buffer (and a material's, for
+//! a model), 16-bit
 //! indices. When the frame's format is not an sRGB one, the shaders encode their linear light to
 //! sRGB themselves.
 
@@ -22,16 +26,19 @@ use agg_gui::draw_ctx::DrawCtx;
 use agg_gui::geometry::Rect;
 use agg_gui_wgpu::{SsaaFramebuffer, WgpuCustomRender, WgpuCustomRenderCtx, WgpuGfxCtx};
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat3, Vec3};
+use glam::Vec3;
 
+use crate::batch::{batches, InstanceData, INSTANCE_BYTES};
 use crate::model::Model;
 use crate::model_gpu::{GpuModel, ModelPipeline};
-use crate::scene::{Drawn, Instance, ModelId, Scene};
+use crate::outline::{upload_hull, OutlinePipelines};
+use crate::scene::{ModelId, Scene};
 use crate::shape::Shape;
+use crate::style::{Style, STYLE_WGSL};
 
 pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-/// The scene's uniforms (`Uniforms`), in front of both shaders.
+/// The scene's uniforms (`Uniforms`), in front of every shader.
 pub(crate) const UNIFORMS_WGSL: &str = "
 struct U {
     view_proj: mat4x4<f32>,
@@ -40,9 +47,19 @@ struct U {
     sky: vec4<f32>,
     ground: vec4<f32>,
     eye: vec4<f32>,
+    style: vec4<f32>,
+    shadow: vec4<f32>,
+    outline: vec4<f32>,
+    viewport: vec4<f32>,
 }
 @group(0) @binding(0) var<uniform> u: U;
 ";
+
+/// A shader's whole text: the uniforms and the style's shading (`STYLE_WGSL`) in front of
+/// `body`.
+pub(crate) fn shader_source(body: &str) -> String {
+    format!("{UNIFORMS_WGSL}{STYLE_WGSL}{body}")
+}
 
 pub(crate) const SHAPE_SHADER: &str = "
 
@@ -62,23 +79,31 @@ struct VOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) normal: vec3<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) world: vec3<f32>,
 }
 
 @vertex fn vs_main(v: VIn) -> VOut {
     let model = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
     let normal_m = mat3x3<f32>(v.n0.xyz, v.n1.xyz, v.n2.xyz);
+    let world = model * vec4<f32>(v.pos, 1.0);
     var out: VOut;
-    out.clip = u.view_proj * (model * vec4<f32>(v.pos, 1.0));
+    out.clip = u.view_proj * world;
     out.normal = normal_m * v.normal;
     out.color = v.color;
+    out.world = world.xyz;
     return out;
 }
 
 @fragment fn fs_main(v: VOut) -> @location(0) vec4<f32> {
     let n = normalize(v.normal);
-    let sun = max(dot(n, u.sun_dir.xyz), 0.0) * u.sun.rgb;
-    let sky = mix(u.ground.rgb, u.sky.rgb, n.z * 0.5 + 0.5);
-    let lit = v.color.rgb * (sun + sky);
+    var lit: vec3<f32>;
+    if (cel_on()) {
+        lit = v.color.rgb * cel_light(n, normalize(u.eye.xyz - v.world), 1.0);
+    } else {
+        let sun = max(dot(n, u.sun_dir.xyz), 0.0) * u.sun.rgb;
+        let sky = mix(u.ground.rgb, u.sky.rgb, n.z * 0.5 + 0.5);
+        lit = v.color.rgb * (sun + sky);
+    }
     var c = mix(lit, v.color.rgb, v.color.a);
     if (u.sun.w > 0.5) {
         c = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
@@ -96,44 +121,24 @@ struct Uniforms {
     sun: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
-    /// The camera's eye, for a model's highlights.
+    /// The camera's eye, for highlights and the rim.
     eye: [f32; 4],
-}
-
-/// One instance as the vertex buffer holds it: 32 floats, 128 bytes.
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
-struct InstanceData {
-    model: [f32; 16],
-    normal: [f32; 12],
-    color: [f32; 4],
-}
-
-pub(crate) const INSTANCE_BYTES: u64 = std::mem::size_of::<InstanceData>() as u64;
-
-impl InstanceData {
-    fn of(i: &Instance) -> InstanceData {
-        let m3 = Mat3::from_mat4(i.model);
-        let normal = if m3.determinant().abs() > 1e-12 {
-            m3.inverse().transpose()
-        } else {
-            Mat3::IDENTITY
-        };
-        let n = normal.to_cols_array();
-        InstanceData {
-            model: i.model.to_cols_array(),
-            normal: [
-                n[0], n[1], n[2], 0.0, n[3], n[4], n[5], 0.0, n[6], n[7], n[8], 0.0,
-            ],
-            color: i.color.extend(i.glow).to_array(),
-        }
-    }
+    /// The style (`Style::uniform_words`): cel on, bands, softness, rim.
+    style: [f32; 4],
+    /// The shadow tint.
+    shadow: [f32; 4],
+    /// The outline's colour and its width in the picture's pixels.
+    outline: [f32; 4],
+    /// The picture's width and height in pixels.
+    viewport: [f32; 4],
 }
 
 struct MeshBuffers {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
+    /// Positions and outline normals, for the outline pass.
+    hull: wgpu::Buffer,
 }
 
 pub(crate) struct InstanceBuffer {
@@ -174,6 +179,7 @@ struct Gpu {
     generation: u64,
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
+    outline: OutlinePipelines,
     uniforms: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     meshes: Vec<MeshBuffers>,
@@ -187,6 +193,7 @@ struct Gpu {
 /// Draws a `Scene` (see the module header).
 pub struct SceneRenderer {
     scene: Option<Scene>,
+    style: Style,
     supersample: u32,
     /// By `ModelId`: kept to upload again after a device change.
     models: Vec<Model>,
@@ -204,6 +211,7 @@ impl SceneRenderer {
     pub fn new() -> SceneRenderer {
         SceneRenderer {
             scene: None,
+            style: Style::Lit,
             supersample: 1,
             models: Vec::new(),
             gpu: None,
@@ -218,6 +226,16 @@ impl SceneRenderer {
     /// The scene last set.
     pub fn scene(&self) -> Option<&Scene> {
         self.scene.as_ref()
+    }
+
+    /// How every frame from the next is shaded and outlined (`Style::Lit` until set).
+    pub fn set_style(&mut self, style: Style) {
+        self.style = style;
+    }
+
+    /// The style frames are drawn in.
+    pub fn style(&self) -> Style {
+        self.style
     }
 
     /// Takes `model` (`Model::from_glb`) to draw wherever an instance names the answer; it goes
@@ -297,7 +315,7 @@ impl Gpu {
     ) -> Gpu {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gfg_scene"),
-            source: wgpu::ShaderSource::Wgsl(format!("{UNIFORMS_WGSL}{SHAPE_SHADER}").into()),
+            source: wgpu::ShaderSource::Wgsl(shader_source(SHAPE_SHADER).into()),
         });
         let layout_entry = wgpu::BindGroupLayoutEntry {
             binding: 0,
@@ -441,6 +459,7 @@ impl Gpu {
                     vertices,
                     indices,
                     count: mesh.indices.len() as u32,
+                    hull: upload_hull(device, queue, &mesh.positions, &mesh.normals),
                 }
             })
             .collect();
@@ -449,6 +468,7 @@ impl Gpu {
             generation,
             format,
             pipeline,
+            outline: OutlinePipelines::new(device, format, &bgl),
             uniforms,
             bind_group,
             meshes,
@@ -498,6 +518,11 @@ impl WgpuCustomRender for SceneRenderer {
         let needs_encoding = !ctx.surface_format.is_srgb();
         let l = &scene.light;
         let sun_dir = l.sun_direction.normalize_or(Vec3::Z);
+        // A logical pixel is the device's scale in screen pixels, each `scale` picture pixels.
+        let pixels_per_unit = agg_gui::device_scale() as f32 * scale as f32;
+        let [style, shadow, outline] = self
+            .style
+            .uniform_words(|c| encode(c, needs_encoding), pixels_per_unit);
         let uniforms = Uniforms {
             view_proj: scene.camera.view_proj(w as f32 / h as f32).to_cols_array(),
             sun_dir: sun_dir.extend(0.0).to_array(),
@@ -508,32 +533,21 @@ impl WgpuCustomRender for SceneRenderer {
             sky: l.sky.extend(0.0).to_array(),
             ground: l.ground.extend(0.0).to_array(),
             eye: scene.camera.eye.extend(1.0).to_array(),
+            style,
+            shadow,
+            outline,
+            viewport: [pw as f32, ph as f32, 0.0, 0.0],
         };
         ctx.queue
             .write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&uniforms));
 
-        // Each shape's instances, then each model's, in one buffer each.
-        let mut counts = [0u32; 3];
-        for shape in Shape::ALL {
-            let data: Vec<InstanceData> = scene
-                .instances
-                .iter()
-                .filter(|i| i.drawn == Drawn::Shape(shape))
-                .map(InstanceData::of)
-                .collect();
-            counts[shape.index()] = data.len() as u32;
-            fill_instances(&mut ctx, &mut gpu.instances[shape.index()], &data);
+        // Each shape's instances, then each model's, in one buffer each, ordered for the outline.
+        let batches = batches(&scene.instances, gpu.models.len());
+        for (slot, batch) in gpu.instances.iter_mut().zip(&batches.shapes) {
+            fill_instances(&mut ctx, slot, &batch.data);
         }
-        let mut by_model: Vec<Vec<InstanceData>> = vec![Vec::new(); gpu.models.len()];
-        for i in &scene.instances {
-            if let Drawn::Model(id) = i.drawn {
-                if let Some(list) = by_model.get_mut(id.0 as usize) {
-                    list.push(InstanceData::of(i));
-                }
-            }
-        }
-        for (model, data) in gpu.models.iter_mut().zip(&by_model) {
-            fill_instances(&mut ctx, &mut model.instances, data);
+        for (model, batch) in gpu.models.iter_mut().zip(&batches.models) {
+            fill_instances(&mut ctx, &mut model.instances, &batch.data);
         }
 
         let bg = encode(scene.background, needs_encoding);
@@ -572,11 +586,9 @@ impl WgpuCustomRender for SceneRenderer {
             pass.set_scissor_rect(0, 0, pw, ph);
             pass.set_pipeline(&gpu.pipeline);
             pass.set_bind_group(0, &gpu.bind_group, &[]);
-            for shape in Shape::ALL {
-                let n = counts[shape.index()];
-                let (Some(inst), mesh) =
-                    (&gpu.instances[shape.index()], &gpu.meshes[shape.index()])
-                else {
+            for ((mesh, inst), batch) in gpu.meshes.iter().zip(&gpu.instances).zip(&batches.shapes)
+            {
+                let (Some(inst), n) = (inst, batch.count()) else {
                     continue;
                 };
                 if n == 0 {
@@ -587,11 +599,44 @@ impl WgpuCustomRender for SceneRenderer {
                 pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed(0..mesh.count, 0, 0..n);
             }
-            if by_model.iter().any(|d| !d.is_empty()) {
+            if batches.models.iter().any(|b| b.count() > 0) {
                 pass.set_pipeline(gpu.model_pipeline.pipeline());
                 pass.set_bind_group(0, &gpu.bind_group, &[]);
-                for (model, data) in gpu.models.iter().zip(&by_model) {
-                    model.draw(&mut pass, data.len() as u32);
+                for (model, batch) in gpu.models.iter().zip(&batches.models) {
+                    model.draw(&mut pass, batch.count());
+                }
+            }
+            if self.style.outline().is_some() {
+                // The hulls: instances that keep their winding, then those that mirror it.
+                for mirrored in [false, true] {
+                    let shapes = batches.shapes.iter().map(|b| b.outline_range(mirrored));
+                    let models = batches.models.iter().map(|b| b.outline_range(mirrored));
+                    if shapes.chain(models).all(|r| r.is_empty()) {
+                        continue;
+                    }
+                    pass.set_pipeline(gpu.outline.pipeline(mirrored));
+                    pass.set_bind_group(0, &gpu.bind_group, &[]);
+                    for ((mesh, inst), batch) in
+                        gpu.meshes.iter().zip(&gpu.instances).zip(&batches.shapes)
+                    {
+                        let (Some(inst), range) = (inst, batch.outline_range(mirrored)) else {
+                            continue;
+                        };
+                        if range.is_empty() {
+                            continue;
+                        }
+                        pass.set_vertex_buffer(0, mesh.hull.slice(..));
+                        pass.set_vertex_buffer(
+                            1,
+                            inst.buffer
+                                .slice(..u64::from(batch.count()) * INSTANCE_BYTES),
+                        );
+                        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint16);
+                        pass.draw_indexed(0..mesh.count, 0, range);
+                    }
+                    for (model, batch) in gpu.models.iter().zip(&batches.models) {
+                        model.draw_outline(&mut pass, batch.count(), batch.outline_range(mirrored));
+                    }
                 }
             }
         }
