@@ -7,9 +7,17 @@
 //! walker settles into its rest stance. Knees are placed by `two_bone`, bent toward a hint (up
 //! and out, for a spider's high knees).
 //!
+//! `posture` carries the body over the legs: it rises, lowers, pitches and rolls on springs
+//! (weight shift, inertia, the ground under the feet, an asked-for crouch), and its body matrix is
+//! what `Gait::poses` solves the knees from, so the legs follow every tilt organically.
+//!
 //! The body's frame is x forward, y left, z up, its origin on the ground under the body's
 //! centre; `BodyPose` puts that frame in the world (x east, y north, z up) by a position and a
 //! yaw. This is presentation: `f32`, glam's types, and nothing the simulation reads.
+
+pub mod posture;
+
+pub use posture::{Posture, PostureSpec};
 
 use glam::{Mat4, Quat, Vec2, Vec3};
 
@@ -76,6 +84,16 @@ pub struct LegPose {
     pub planted: bool,
 }
 
+/// One foot as `Gait::feet` reports it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FootState {
+    pub leg: LegSpec,
+    /// In the world.
+    pub at: Vec3,
+    /// 0 planted, up to 1 at the top of its step.
+    pub lift: f32,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Foot {
     at: Vec3,
@@ -119,11 +137,20 @@ impl Gait {
         &self.legs
     }
 
-    /// Moves the feet on by `dt` seconds for a body now at `pose`.
+    /// Moves the feet on by `dt` seconds for a body now at `pose`, on flat ground at the body's
+    /// own height.
     pub fn update(&mut self, dt: f32, pose: &BodyPose) {
+        let flat = pose.position.z;
+        self.update_on(dt, pose, &|_| flat);
+    }
+
+    /// Moves the feet on by `dt` seconds for a body now at `pose`, on ground whose height at a
+    /// point (east, north) is `ground`: each foot lands on the ground where it comes down, so on
+    /// rubble and slopes the feet stand at their own heights and the body's posture
+    /// (`posture::Posture`) settles onto them.
+    pub fn update_on(&mut self, dt: f32, pose: &BodyPose, ground: &dyn Fn(Vec2) -> f32) {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         let step_time = self.spec.step_time.max(1e-3);
-        let ground = pose.position.z;
         // Feet in the air move on, toward where their rest point will be when they land.
         for (leg, foot) in self.legs.iter().zip(self.feet.iter_mut()) {
             let Some(swing) = foot.swing.as_mut() else {
@@ -134,7 +161,7 @@ impl Gait {
             let target = landing(leg, pose, ahead, ground);
             let s = smoothstep(swing.t);
             let mut at = swing.from.lerp(target, s);
-            at.z = ground + self.spec.step_height * (std::f32::consts::PI * swing.t).sin();
+            at.z += self.spec.step_height * (std::f32::consts::PI * swing.t).sin();
             if swing.t >= 1.0 {
                 foot.at = target;
                 foot.swing = None;
@@ -192,6 +219,22 @@ impl Gait {
         }
     }
 
+    /// Every foot: its leg, where it is, and how high in its step it is (0 planted, 1 at the
+    /// top of its arc), in the legs' order.
+    pub fn feet(&self) -> Vec<FootState> {
+        self.legs
+            .iter()
+            .zip(&self.feet)
+            .map(|(leg, foot)| FootState {
+                leg: *leg,
+                at: foot.at,
+                lift: foot
+                    .swing
+                    .map_or(0.0, |s| (std::f32::consts::PI * s.t).sin()),
+            })
+            .collect()
+    }
+
     /// The share of feet in the air, weighted by how high they are (0 to 1): a body sinks a
     /// little as its weight shifts onto fewer legs.
     pub fn lift(&self) -> f32 {
@@ -231,15 +274,15 @@ impl Gait {
 }
 
 /// Where a leg's rest point will be `ahead` seconds from now, if the body keeps its velocity
-/// and turn.
-fn landing(leg: &LegSpec, pose: &BodyPose, ahead: f32, ground: f32) -> Vec3 {
+/// and turn, on the ground there.
+fn landing(leg: &LegSpec, pose: &BodyPose, ahead: f32, ground: &dyn Fn(Vec2) -> f32) -> Vec3 {
     let later = BodyPose {
         position: pose.position + (pose.velocity * ahead).extend(0.0),
         yaw: pose.yaw + pose.yaw_rate * ahead,
         ..*pose
     };
     let mut at = later.to_world(leg.rest.extend(0.0));
-    at.z = ground;
+    at.z = ground(at.truncate());
     at
 }
 
