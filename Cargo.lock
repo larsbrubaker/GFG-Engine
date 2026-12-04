@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "agg-gui"
-version = "0.7.13"
+version = "0.8.0"
 dependencies = [
  "agg-rust",
  "base64 0.22.1",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "agg-gui-wgpu"
-version = "0.9.1"
+version = "0.10.0"
 dependencies = [
  "agg-gui",
  "agg-rust",
@@ -2236,7 +2236,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "solidmesh-clipper"
-version = "0.7.11"
+version = "0.7.13"
 dependencies = [
  "clipper2-rust",
  "libm",
@@ -2245,7 +2245,7 @@ dependencies = [
 
 [[package]]
 name = "solidmesh-math"
-version = "0.7.11"
+version = "0.7.13"
 dependencies = [
  "libm",
  "serde",
@@ -2254,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "solidmesh-mesh"
-version = "0.7.11"
+version = "0.7.13"
 dependencies = [
  "clipper2-rust",
  "libm",

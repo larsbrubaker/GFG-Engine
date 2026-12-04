@@ -55,8 +55,8 @@ wgpu = { version = "29", default-features = false, features = ["wgsl"] }
 # without a GPU; the same version wgpu uses.
 naga = { version = "29", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
-agg-gui = { version = "0.7.13", default-features = false }
-agg-gui-wgpu = { version = "0.9.1", default-features = false }
+agg-gui = { version = "0.8.0", default-features = false }
+agg-gui-wgpu = { version = "0.10.0", default-features = false }
 gltf = { version = "1", default-features = false, features = ["utils", "names", "extras", "KHR_materials_emissive_strength"] }
 # A glb's textures: JPEG (a generated model's, a fifth the bytes) and PNG, both pure Rust.
 zune-jpeg = "0.5"
