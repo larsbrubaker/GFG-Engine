@@ -1,10 +1,10 @@
 // Two segments: which way a turn goes, whether and where they meet, and the one-unit tolerance
 // that lets a point just moved onto an edge count as on it.
 
-use xrpg_pathing::segments::{
+use gfg_pathing::segments::{
     calc_intersection, do_intersect, get_intersection, on_segment, orientation,
 };
-use xrpg_pathing::{Intersection, Point};
+use gfg_pathing::{Intersection, Point};
 
 fn p(x: i64, y: i64) -> Point {
     Point::new(x, y)

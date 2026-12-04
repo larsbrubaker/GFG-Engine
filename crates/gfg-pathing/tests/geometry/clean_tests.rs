@@ -1,8 +1,8 @@
 // Cleaning: corners on top of one another go, corners in line go when the tolerance allows,
 // a finely stepped curve keeps its shape, and a route keeps its two ends.
 
-use xrpg_pathing::clean::{clean_closed_polygon, clean_polygon, clean_polygons};
-use xrpg_pathing::Point;
+use gfg_pathing::clean::{clean_closed_polygon, clean_polygon, clean_polygons};
+use gfg_pathing::Point;
 
 use crate::signed_area;
 

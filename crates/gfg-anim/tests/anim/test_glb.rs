@@ -6,8 +6,8 @@
 // binds and the animation's keys) is otherwise the same in every file, at fixed accessor indices
 // the JSON names.
 
+use gfg_anim::{read_rig, Rig};
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{read_rig, Rig};
 
 /// The accessors every file carries, by index.
 pub const POSITIONS: usize = 0;

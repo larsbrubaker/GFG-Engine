@@ -1,0 +1,21 @@
+# CI for GFG: scripts/gates.sh on every push and pull request, against the pinned submodules.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          lfs: true
+      - name: Rust toolchain (rust-toolchain.toml pins it)
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - name: Link libs/ to the pinned submodules
+        run: GFG_LIBS=pinned scripts/setup.sh
+      - name: Gates
+        run: scripts/gates.sh

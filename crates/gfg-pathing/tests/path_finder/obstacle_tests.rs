@@ -1,8 +1,8 @@
 // The path finder used the way the game will use it: an area to stay in and things standing in
 // it to walk around, rather than a printed part to stay inside.
 
-use xrpg_pathing::segments::point_in_polygon;
-use xrpg_pathing::{polygons_from_string, PathFinder, Point, Polygon, Rect};
+use gfg_pathing::segments::point_in_polygon;
+use gfg_pathing::{polygons_from_string, PathFinder, Point, Polygon, Rect};
 
 fn p(x: i64, y: i64) -> Point {
     Point::new(x, y)

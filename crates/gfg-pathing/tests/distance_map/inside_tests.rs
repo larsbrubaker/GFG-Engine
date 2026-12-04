@@ -1,8 +1,8 @@
 // The distance map: it never contradicts the polygons where it claims to know, its pixel size
 // suits the outlines, and climbing it moves a point away from the edges.
 
-use xrpg_pathing::distance_map::{good_units_per_pixel, DistanceMap};
-use xrpg_pathing::{
+use gfg_pathing::distance_map::{good_units_per_pixel, DistanceMap};
+use gfg_pathing::{
     polygons_bounds, polygons_from_string, InsideState, PathingData, Point, Polygons, Rect,
 };
 

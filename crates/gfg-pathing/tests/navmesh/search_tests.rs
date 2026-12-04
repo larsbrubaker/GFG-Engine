@@ -2,7 +2,7 @@
 // on their corners, and to the nearest reachable point when the goal cannot be reached.
 
 use super::{g, p, plan, square};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, SearchError};
+use gfg_pathing::{MeshSearch, NavMesh, Point, SearchError};
 
 fn length(points: &[Point]) -> f64 {
     points

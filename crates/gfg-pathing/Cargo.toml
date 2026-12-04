@@ -1,11 +1,11 @@
-# xrpg-pathing: finding a way through polygons. A Rust port of the path finder Lars Brubaker
+# gfg-pathing: finding a way through polygons. A Rust port of the path finder Lars Brubaker
 # wrote for MatterSlice (its `Pathfinding` project and the polygon helpers it stands on): routes
 # that stay inside a set of outline polygons, around their holes, on whole-number coordinates; and
 # the navigation mesh with its shortest-route search that is to replace it.
 # No agg-gui, no wgpu: it builds for the browser and tests without a GPU.
 [package]
-name = "xrpg-pathing"
-description = "Polygon pathing for XRPG: routes that stay inside outline polygons, by MatterSlice's path finder or by a navigation mesh with shortest-route search"
+name = "gfg-pathing"
+description = "Polygon pathing for GFG games: routes that stay inside outline polygons, by MatterSlice's path finder or by a navigation mesh with shortest-route search"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

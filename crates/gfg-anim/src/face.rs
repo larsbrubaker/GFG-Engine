@@ -1,6 +1,6 @@
 //! A face: named controls, numbers from 0 to 1 (`jawOpen`, `eyeBlinkLeft`, ...), each turning
 //! some of the skeleton's near face bones (Docs/Technical/SKELETONS.md, "The face: bones under
-//! controls"). A face file (read for its form by `xrpg_core::FaceFile`, which refuses a key
+//! controls"). A face file (read for its form by the game's face file reader, which refuses a key
 //! given twice, and handed here as a `Face` by names) says, for each control, how far each bone
 //! it moves turns when the control is full, and optionally corrections: a turn laid on where two
 //! or more controls fight (lips closed over an open jaw), at the product of their values.

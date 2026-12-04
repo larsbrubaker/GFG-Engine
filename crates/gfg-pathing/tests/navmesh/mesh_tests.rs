@@ -2,8 +2,8 @@
 // share whole edges, and the same outlines in any order give the same mesh.
 
 use super::{box_field, mesh_twice_area, square, twice_area};
-use xrpg_pathing::nav_region::walkable_region;
-use xrpg_pathing::NavMesh;
+use gfg_pathing::nav_region::walkable_region;
+use gfg_pathing::NavMesh;
 
 fn assert_well_formed(mesh: &NavMesh) {
     for (index, polygon) in mesh.polygons().iter().enumerate() {

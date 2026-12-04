@@ -43,8 +43,8 @@ mod test_glb;
 #[path = "anim/travel_tests.rs"]
 mod travel_tests;
 
+use gfg_anim::{Channel, Interpolation, Joint, Skeleton, Transform, GLTF_TO_GAME};
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{Channel, Interpolation, Joint, Skeleton, Transform, GLTF_TO_GAME};
 
 /// A bone at `translation` from its parent, unturned.
 pub fn joint(name: &str, parent: Option<u16>, translation: Vec3) -> Joint {

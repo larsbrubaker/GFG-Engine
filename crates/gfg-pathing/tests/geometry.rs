@@ -10,7 +10,7 @@ mod segment_tests;
 #[path = "geometry/winding_tests.rs"]
 mod winding_tests;
 
-use xrpg_pathing::Point;
+use gfg_pathing::Point;
 
 /// A polygon's signed area: positive when it is wound counter-clockwise.
 pub fn signed_area(polygon: &[Point]) -> f64 {

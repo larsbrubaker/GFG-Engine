@@ -5,8 +5,8 @@
 // palette of neither tier's length, one with a bone at no size, one with a bone squashed flat and
 // one that is not numbers are refused, naming why.
 
+use gfg_anim::{model_matrices, skin_matrices, Pose, Skeleton, Transform};
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{model_matrices, skin_matrices, Pose, Skeleton, Transform};
 
 use super::{joint, near, same_turn, yaw};
 

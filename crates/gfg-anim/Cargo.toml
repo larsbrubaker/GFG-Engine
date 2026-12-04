@@ -1,10 +1,10 @@
-# xrpg-anim: the animation runtime: skeletons, clips sampled at a time into poses, poses
+# gfg-anim: the animation runtime: skeletons, clips sampled at a time into poses, poses
 # blended, the skin matrices a skinned mesh is drawn with, and the reading of a rig from a glb.
-# Presentation math in f32 that the simulation never reads, so xrpg-core never depends on it.
+# Presentation math in f32 that the simulation never reads, so a game's simulation never depends on it.
 # No agg-gui, no wgpu: it builds for the browser and tests without a GPU.
 [package]
-name = "xrpg-anim"
-description = "XRPG's animation runtime: skeletons, clips, sampling, blending and skin matrices"
+name = "gfg-anim"
+description = "GFG's animation runtime: skeletons, clips, sampling, blending and skin matrices"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

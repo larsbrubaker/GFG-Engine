@@ -6,8 +6,8 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::time::Duration;
 
+use gfg_mcp::{HttpConfig, HttpListener, DEFAULT_PORT};
 use serde_json::json;
-use xrpg_mcp::{HttpConfig, HttpListener, DEFAULT_PORT};
 
 use crate::support::{
     exchange, rpc, server_over, start, start_serving, tool_call, Client, Fixture, Request,

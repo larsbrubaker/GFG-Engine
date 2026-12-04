@@ -6,8 +6,8 @@
 // arm plane keeps the elbow in it; a far pose reaches as the whole pose does; each bad limb, bad
 // grasp and wrong pose is refused in words.
 
+use gfg_anim::{bone_placement, Grasp, Limb, Pose, Skeleton};
 use glam::{Quat, Vec3};
-use xrpg_anim::{bone_placement, Grasp, Limb, Pose, Skeleton};
 
 use super::joint;
 

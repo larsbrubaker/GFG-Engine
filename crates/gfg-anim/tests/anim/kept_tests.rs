@@ -4,10 +4,10 @@
 
 use std::path::Path;
 
-use xrpg_anim::{read_rig, BoundClip, KeptReader, KeptWriter, Rig, Skeleton};
+use gfg_anim::{read_rig, BoundClip, KeptReader, KeptWriter, Rig, Skeleton};
 
 fn body_rig() -> Rig {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/meshes/body_elf_slim.glb");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/body_elf_slim.glb");
     let bytes = std::fs::read(path).expect("the body's glb reads");
     read_rig(&bytes).expect("it parses").expect("it has a rig")
 }
@@ -25,7 +25,7 @@ fn kept(rig: &Rig) -> (Vec<u8>, Vec<BoundClip>) {
 fn read_back(
     bytes: &[u8],
     clips: usize,
-) -> Result<(Skeleton, Vec<BoundClip>), xrpg_anim::AnimError> {
+) -> Result<(Skeleton, Vec<BoundClip>), gfg_anim::AnimError> {
     let mut input = KeptReader::new(bytes);
     let skeleton = Skeleton::read_kept(&mut input)?;
     let clips = (0..clips)

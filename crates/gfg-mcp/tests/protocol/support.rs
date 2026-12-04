@@ -4,8 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use gfg_mcp::{McpServer, Outcome, ServerInfo, ToolDescriptor, ToolDispatcher, ToolResult};
 use serde_json::{json, Value};
-use xrpg_mcp::{McpServer, Outcome, ServerInfo, ToolDescriptor, ToolDispatcher, ToolResult};
 
 /// The instructions the test server hands a client at `initialize`.
 pub const INSTRUCTIONS: &str = "Call describe before you change anything.";

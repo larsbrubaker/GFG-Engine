@@ -8,7 +8,7 @@ use glam::Mat4;
 use super::test_glb::{
     animation, floats, refusal, RigFile, FIRST_EXTRA, INVERSE_BINDS, ROTATIONS, TIMES, TRANSLATIONS,
 };
-use xrpg_anim::read_rig;
+use gfg_anim::read_rig;
 
 #[test]
 fn a_cubic_spline_clip_is_refused_saying_to_sample_it() {

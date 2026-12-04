@@ -4,8 +4,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use gfg_mcp::{McpServer, ServerInfo, ToolDescriptor, ToolDispatcher, ToolResult};
 use serde_json::{json, Value};
-use xrpg_mcp::{McpServer, ServerInfo, ToolDescriptor, ToolDispatcher, ToolResult};
 
 use crate::support::{call, error, reply_text, result, server, EXPLOSION, PICTURE_BYTES};
 

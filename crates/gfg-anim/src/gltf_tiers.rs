@@ -1,6 +1,6 @@
 //! A body file's two tiers of mesh, checked once for every reader of a glb: the renderer's loader
-//! (xrpg-render's `model/tiers.rs`, which reads the near mesh beside the far one) and the art
-//! bake's report (xrpg-art's `rig.rs`), so a modeller meets one message for one mistake.
+//! (a renderer's tier reader, which reads the near mesh beside the far one) and the art
+//! bake's report (an art tool's rig check), so a modeller meets one message for one mistake.
 //!
 //! The far mesh is drawn in play and weighted to the skeleton's far bones only
 //! (`Skeleton::far_len`); the near mesh, for close views, may be weighted to any bone. A mesh is

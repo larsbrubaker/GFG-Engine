@@ -1,0 +1,11 @@
+# Clippy's settings for every crate in this workspace (`cargo clippy --workspace`, run by the gate
+# with `-D warnings`). Only what is listed here differs from clippy's defaults.
+
+# Calls with an GFG form that must be used instead, or none at all.
+disallowed-methods = [
+    # The simulation is deterministic: the same commands on the same level give the same world on
+    # every machine, which replays, saved games and multiplayer all stand on. A fused multiply-add
+    # rounds once where `a * b + c` rounds twice, and whether it is fused differs between targets.
+    { path = "f64::mul_add", reason = "fused multiply-add changes results in the last bits, and the simulation must give the same world on every machine: write `a * b + c` in a stable order" },
+    { path = "f32::mul_add", reason = "fused multiply-add changes results in the last bits, and the simulation must give the same world on every machine: write `a * b + c` in a stable order" },
+]

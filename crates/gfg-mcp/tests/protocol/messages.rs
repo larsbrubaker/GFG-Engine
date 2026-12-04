@@ -2,8 +2,8 @@
 //! refused, and how a batch is answered. Part of the `protocol` test binary; `support` supplies
 //! the server.
 
+use gfg_mcp::{McpServer, Outcome};
 use serde_json::{json, Value};
-use xrpg_mcp::{McpServer, Outcome};
 
 use crate::support::{error, reply, reply_text, server};
 

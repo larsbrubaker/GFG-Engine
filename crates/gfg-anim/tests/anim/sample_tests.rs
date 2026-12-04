@@ -3,8 +3,8 @@
 // ends (infinite and not-a-number times too), and bones the clip leaves alone; and the times a
 // clip is keyed at, every channel's together.
 
+use gfg_anim::{skin_matrices, BoundClip, Clip, Interpolation, Pose, Track};
 use glam::{Quat, Vec3};
-use xrpg_anim::{skin_matrices, BoundClip, Clip, Interpolation, Pose, Track};
 
 use super::{arm, chain, channel, near, same_turn, yaw};
 
@@ -167,7 +167,7 @@ fn a_single_key_holds_and_sampling_before_the_first_key_gives_it() {
 #[test]
 fn a_clip_with_bad_keys_or_duration_is_refused_by_name() {
     let mut uneven = track("elbow");
-    uneven.translation = Some(xrpg_anim::Channel {
+    uneven.translation = Some(gfg_anim::Channel {
         times: vec![0.0, 1.0],
         values: vec![Vec3::ZERO],
         interpolation: Interpolation::Linear,

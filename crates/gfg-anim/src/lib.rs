@@ -1,4 +1,4 @@
-//! xrpg-anim: the animation runtime. A skeleton is a list of named bones, each placed relative
+//! gfg-anim: the animation runtime. A skeleton is a list of named bones, each placed relative
 //! to its parent; a clip moves some of those bones over time; sampling a clip at a time gives a
 //! pose (every bone's local placement); poses blend into one another; and a pose turns into the
 //! skin matrices a skinned mesh is drawn with. A skeleton and its clips are read from a `.glb`
@@ -7,7 +7,7 @@
 //! This is presentation, not simulation: the math is `f32` (glam's types, the ones the renderer
 //! hands the graphics card), and no rule of the game ever reads a pose. The simulation owns time
 //! and says which clip plays; this crate only answers what the figure looks like at that time.
-//! So xrpg-core never depends on this crate, and this crate depends on nothing of the game. It
+//! So a game's simulation never depends on this crate, and this crate depends on nothing of the game. It
 //! has no GPU and no UI, and builds for the browser; its one reader of files is the pure-Rust
 //! glTF crate the renderer loads models with.
 //!
@@ -33,7 +33,7 @@
 //!   `SourceReading`) for the tools.
 //! - `face`: `Face`, a face file's controls (0..1, named as ARKit's face shapes) and the turns
 //!   of near face bones each lays on when full, with corrections where controls fight, by names
-//!   (xrpg-core reads a face file's form); `Face::bind` resolves it against one skeleton as a clip is, giving
+//!   (the game's content reads a face file's form); `Face::bind` resolves it against one skeleton as a clip is, giving
 //!   a `BoundFace` that turns a whole pose's face bones (`BoundFace::apply`) at a `FaceValues`
 //!   checked where each value is set, leaving a far pose untouched, and reads back the turn each
 //!   control lays on one bone (`BoundFace::controls_turning`).

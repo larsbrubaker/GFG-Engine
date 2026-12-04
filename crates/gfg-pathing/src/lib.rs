@@ -1,4 +1,4 @@
-//! xrpg-pathing: finding a way through polygons. Given the outlines of a region (outer
+//! gfg-pathing: finding a way through polygons. Given the outlines of a region (outer
 //! boundaries and the holes in them) it plans routes between two points that stay inside the
 //! region, on whole-number coordinates, so a route is the same on every machine. It holds two
 //! planners over the same outlines: the navigation mesh with its shortest-route search

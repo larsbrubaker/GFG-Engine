@@ -2,8 +2,8 @@
 // and go without disturbing what is permanent, and two nodes at mirror-image positions do not
 // push one another out of the search.
 
-use xrpg_pathing::network::{PathNetwork, PathStatus};
-use xrpg_pathing::Point;
+use gfg_pathing::network::{PathNetwork, PathStatus};
+use gfg_pathing::Point;
 
 fn p(x: i64, y: i64) -> Point {
     Point::new(x, y)

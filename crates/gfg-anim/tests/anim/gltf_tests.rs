@@ -6,11 +6,11 @@
 // each of which must read as a rig that draws or be refused, never panic. The files the reader
 // refuses, by their words, are `gltf_refusal_tests.rs`.
 
-use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{
+use gfg_anim::{
     glb_buffers, gltf_to_game, read_clips, read_rig, read_rig_from, skin_matrices, Interpolation,
     Pose, Rig, GLTF_TO_GAME,
 };
+use glam::{Mat4, Quat, Vec3};
 
 use super::near;
 use super::test_glb::{
@@ -293,7 +293,7 @@ impl Lcg {
 
 /// The seed and the number of files `no_changed_file_panics_the_reader` tries (each must read
 /// as a rig whose numbers are finite, or be refused, and never panic); the environment
-/// variables `XRPG_GLB_FUZZ_SEED` and `XRPG_GLB_FUZZ_VARIANTS` replace them, to replay a
+/// variables `GFG_GLB_FUZZ_SEED` and `GFG_GLB_FUZZ_VARIANTS` replace them, to replay a
 /// failure or to try many more by hand.
 const FUZZ_SEED: u64 = 0x5eed_61b0;
 const FUZZ_VARIANTS: usize = 5_000;
@@ -389,8 +389,8 @@ fn extreme_variant(random: &mut Lcg, standard: &[u8], bin_start: usize) -> Vec<u
 
 #[test]
 fn no_changed_file_panics_the_reader() {
-    let seed = from_env("XRPG_GLB_FUZZ_SEED", FUZZ_SEED);
-    let variants = from_env("XRPG_GLB_FUZZ_VARIANTS", FUZZ_VARIANTS as u64) as usize;
+    let seed = from_env("GFG_GLB_FUZZ_SEED", FUZZ_SEED);
+    let variants = from_env("GFG_GLB_FUZZ_VARIANTS", FUZZ_VARIANTS as u64) as usize;
     let standard = RigFile::standard().glb();
     // The glb's layout: a 12-byte header, then the JSON chunk's length, type and bytes, then
     // the binary chunk's length, type and bytes.
@@ -444,14 +444,14 @@ fn no_changed_file_panics_the_reader() {
     assert!(
         panicked.is_empty(),
         "seed {seed}: {} of {variants} changed files panicked the reader, variants {:?} (replay \
-         with XRPG_GLB_FUZZ_SEED={seed})",
+         with GFG_GLB_FUZZ_SEED={seed})",
         panicked.len(),
         &panicked[..panicked.len().min(20)]
     );
     assert!(
         not_finite.is_empty(),
         "seed {seed}: {} of {variants} changed files read as a rig with numbers that are not \
-         finite, variants {:?} (replay with XRPG_GLB_FUZZ_SEED={seed})",
+         finite, variants {:?} (replay with GFG_GLB_FUZZ_SEED={seed})",
         not_finite.len(),
         &not_finite[..not_finite.len().min(20)]
     );

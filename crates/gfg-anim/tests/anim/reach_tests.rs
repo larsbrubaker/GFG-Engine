@@ -5,10 +5,10 @@
 // bound is its bone's reach plus its scale times how far from the bone's joint the vertex sits,
 // stretched by the most the root frame stretches any way (an uneven or sheared one too).
 
-use glam::{Mat4, Quat, Vec3, Vec4};
-use xrpg_anim::{
+use gfg_anim::{
     joint_reach, skin_matrices, BoundClip, Clip, Interpolation, JointReach, Skeleton, Track,
 };
+use glam::{Mat4, Quat, Vec3, Vec4};
 
 use super::{channel, joint};
 

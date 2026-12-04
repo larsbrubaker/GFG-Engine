@@ -1,11 +1,11 @@
-// A face, by names (xrpg-core reads a file's form), bound to the small limb's two near bones;
+// A face, by names (the game's content reads a file's form), bound to the small limb's two near bones;
 // its controls lay their turns on a whole pose by slerp from rest, in name order, then its corrections at the
 // product of their controls' values; a control at 0 and a far pose are left bit for bit; a value
 // outside 0..1 is refused where it is set; each malformed face is refused naming the file, the
 // control and the bone.
 
+use gfg_anim::{Face, FaceControl, FaceCorrection, FaceTurn, Pose};
 use glam::Quat;
-use xrpg_anim::{Face, FaceControl, FaceCorrection, FaceTurn, Pose};
 
 use super::drive_tests::{index, limb};
 

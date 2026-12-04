@@ -5,9 +5,7 @@
 // for polygon; a route on the tiled mesh is as short as on the untiled one, to the millimetre.
 
 use super::{box_field, g, square, Lcg};
-use xrpg_pathing::{
-    MeshSearch, NavMesh, Point, Polygon, Rebuilt, Rect, Sheet, Solid, TiledNavMesh,
-};
+use gfg_pathing::{MeshSearch, NavMesh, Point, Polygon, Rebuilt, Rect, Sheet, Solid, TiledNavMesh};
 
 const SIZE: i64 = 40_000;
 const TILE: i64 = 8_000;

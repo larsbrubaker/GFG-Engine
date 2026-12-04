@@ -1,0 +1,8 @@
+# Text is LF in the repository on every platform, so scripts run in Git Bash and line counts
+# agree between machines.
+* text=auto eol=lf
+*.rs text eol=lf
+*.sh text eol=lf
+*.toml text eol=lf
+# Binary test fixtures live in Git LFS, so a clone stays small.
+*.glb filter=lfs diff=lfs merge=lfs -text

@@ -9,11 +9,11 @@
 
 use std::time::Instant;
 
-use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{
+use gfg_anim::{
     model_matrices, read_rig, skin_matrices, BoundClip, Clip, Interpolation, Joint, Pose, Rig,
     Skeleton, Track, Transform, GLTF_TO_GAME, MAX_JOINTS,
 };
+use glam::{Mat4, Quat, Vec3};
 
 use super::test_glb::{floats, refusal, rig, RigFile, FIRST_EXTRA};
 use super::{channel, joint, yaw};
@@ -453,7 +453,7 @@ fn a_far_pose_is_the_whole_poses_prefix_bit_for_bit() {
 fn hero() -> (Skeleton, Vec<BoundClip>) {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/meshes/body_human_heavy.glb"
+        "/tests/fixtures/body_human_heavy.glb"
     );
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let rig = read_rig(&bytes).expect("the hero reads").expect("a skin");

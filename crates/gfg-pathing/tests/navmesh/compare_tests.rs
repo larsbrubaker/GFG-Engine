@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use super::{box_field, g, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, PathFinder, Point, Polygon, Rect, Sheet};
+use gfg_pathing::{MeshSearch, NavMesh, PathFinder, Point, Polygon, Rect, Sheet};
 
 fn route_length(start: Point, end: Point, route: &[Point]) -> f64 {
     let mut points = vec![start];

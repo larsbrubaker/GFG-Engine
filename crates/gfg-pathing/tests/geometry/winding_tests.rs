@@ -1,8 +1,8 @@
 // Winding: whatever way outlines arrive, they leave with outer boundaries counter-clockwise and
 // holes clockwise, and overlapping outlines resolved.
 
-use xrpg_pathing::winding::{fix_winding, union};
-use xrpg_pathing::Point;
+use gfg_pathing::winding::{fix_winding, union};
+use gfg_pathing::Point;
 
 use crate::signed_area;
 

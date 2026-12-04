@@ -1,8 +1,8 @@
 // Skeletons: what `Skeleton::new` refuses, in words that name the bone (its place in the list,
 // its rest), and what a valid one answers (a bone by name, the rest pose at unit turns).
 
+use gfg_anim::{skin_matrices, Joint, Skeleton, Transform, MAX_JOINTS};
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{skin_matrices, Joint, Skeleton, Transform, MAX_JOINTS};
 
 use super::{arm, chain, joint};
 

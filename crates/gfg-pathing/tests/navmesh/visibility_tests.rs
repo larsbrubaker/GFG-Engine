@@ -11,7 +11,7 @@
 
 use super::turning_tests::bowtie_field;
 use super::{g, p, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
+use gfg_pathing::{MeshSearch, NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
 
 fn orient(a: Point, b: Point, c: Point) -> i128 {
     (b.x - a.x) as i128 * (c.y - a.y) as i128 - (b.y - a.y) as i128 * (c.x - a.x) as i128

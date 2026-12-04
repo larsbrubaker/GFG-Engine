@@ -149,7 +149,7 @@ impl HttpListener {
         });
         let accept_shared = Arc::clone(&shared);
         let accept = std::thread::Builder::new()
-            .name("xrpg-mcp-accept".to_string())
+            .name("gfg-mcp-accept".to_string())
             .spawn(move || accept_loop(&listener, &accept_shared))?;
         Ok(HttpListener {
             port,
@@ -248,7 +248,7 @@ fn spawn_connection(stream: TcpStream, id: u64, shared: &Arc<Shared>) {
     // ends; if the thread cannot be started at all, the closure is dropped unrun, and the
     // registration with it.
     let _ = std::thread::Builder::new()
-        .name("xrpg-mcp-connection".to_string())
+        .name("gfg-mcp-connection".to_string())
         .spawn(move || registration.serve(&stream));
 }
 

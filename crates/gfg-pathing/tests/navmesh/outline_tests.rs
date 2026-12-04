@@ -3,8 +3,8 @@
 // points far outside any level.
 
 use super::{g, mesh_twice_area, p, plan, square, twice_area, Lcg};
-use xrpg_pathing::nav_region::walkable_region;
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, SearchError, Solid};
+use gfg_pathing::nav_region::walkable_region;
+use gfg_pathing::{MeshSearch, NavMesh, Point, Polygon, SearchError, Solid};
 
 fn region_twice_area(boundary: &[Polygon], obstacles: &[Polygon], radius: i64) -> i128 {
     walkable_region(boundary, obstacles, radius)

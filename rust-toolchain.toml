@@ -1,0 +1,6 @@
+# Pins the toolchain so local checks and CI run the same clippy and rustfmt. Bump deliberately.
+# wasm32-unknown-unknown: every GFG library builds for the browser.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]
+targets = ["wasm32-unknown-unknown"]

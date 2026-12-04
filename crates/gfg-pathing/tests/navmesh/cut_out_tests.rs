@@ -5,7 +5,7 @@
 // as well.
 
 use super::{p, square};
-use xrpg_pathing::{Point, Polygon, Rect, Sheet, Solid, TiledNavMesh};
+use gfg_pathing::{Point, Polygon, Rect, Sheet, Solid, TiledNavMesh};
 
 const SIZE: i64 = 16_000;
 const TILE: i64 = 8_000;

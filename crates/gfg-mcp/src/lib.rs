@@ -1,5 +1,5 @@
-//! xrpg-mcp: the Model Context Protocol server a developer's AI client connects to the running
-//! game through. It knows nothing of the game: whoever embeds it (xrpg-app) supplies the tools
+//! gfg-mcp: the Model Context Protocol server a developer's AI client connects to the running
+//! game through. It knows nothing of the game: whoever embeds it (a game's app) supplies the tools
 //! by implementing [`ToolDispatcher`], and this crate carries their calls and answers.
 //!
 //! - `tool`: what a tool is to the server: its descriptor, what a call answers ([`ToolResult`],

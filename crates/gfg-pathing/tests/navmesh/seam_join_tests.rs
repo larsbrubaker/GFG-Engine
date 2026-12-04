@@ -9,8 +9,8 @@
 // on the seam sets out across it.
 
 use super::{p, square, Lcg};
-use xrpg_pathing::nav_region::region_within;
-use xrpg_pathing::{
+use gfg_pathing::nav_region::region_within;
+use gfg_pathing::{
     MeshSearch, NavMesh, Point, Polygon, Seam, SeamJoin, Sheet, Solid, TiledNavMesh, SEAM_DRIFT,
 };
 

@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use super::{box_field, g, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon};
+use gfg_pathing::{MeshSearch, NavMesh, Point, Polygon};
 
 /// Two 20 m rooms 5 m apart, each with its own field of boxes.
 fn two_rooms() -> NavMesh {

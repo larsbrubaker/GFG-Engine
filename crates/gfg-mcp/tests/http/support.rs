@@ -9,10 +9,10 @@ use std::net::TcpStream;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use serde_json::{json, Value};
-use xrpg_mcp::{
+use gfg_mcp::{
     HttpConfig, HttpListener, McpServer, ServerInfo, ToolDescriptor, ToolDispatcher, ToolResult,
 };
+use serde_json::{json, Value};
 
 /// How long a test waits for the server before it fails instead of hanging.
 pub const PATIENCE: Duration = Duration::from_secs(10);

@@ -2,7 +2,7 @@
 // the grip's animation extras, with the bones the clip places on it (`held`), and the rig carries
 // it, so the game and its tools know the haft a fist was shaped for and which bone lies on it.
 
-use xrpg_anim::{Handle, HandleKind};
+use gfg_anim::{Handle, HandleKind};
 
 use super::test_glb::{refusal, rig, RigFile};
 
@@ -40,7 +40,7 @@ fn a_stated_handle_is_read_by_clip_beside_the_travel() {
     assert_eq!(rig.travel.get("Wave"), Some(&1.5));
 }
 
-fn rig_of(extras: &str) -> xrpg_anim::Rig {
+fn rig_of(extras: &str) -> gfg_anim::Rig {
     rig(&stating(extras))
 }
 

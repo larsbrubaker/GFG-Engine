@@ -4,7 +4,7 @@
 // rebuild re-cuts some of its tiles.
 
 use super::{box_field, square, Lcg};
-use xrpg_pathing::{NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
+use gfg_pathing::{NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
 
 /// The polygons holding `point`, found by testing every one in order.
 fn every_polygon_holding(mesh: &NavMesh, point: Point) -> Vec<usize> {

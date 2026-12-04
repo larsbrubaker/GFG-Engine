@@ -28,7 +28,7 @@ mod turning_tests;
 #[path = "navmesh/visibility_tests.rs"]
 mod visibility_tests;
 
-use xrpg_pathing::{MeshRoute, NavMesh, Point, Polygon, Sheet};
+use gfg_pathing::{MeshRoute, NavMesh, Point, Polygon, Sheet};
 
 pub fn p(x: i64, y: i64) -> Point {
     Point::new(x, y)

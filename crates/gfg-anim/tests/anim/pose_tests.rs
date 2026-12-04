@@ -1,10 +1,10 @@
 // Poses: two blended into one, the bones' placements and skin matrices computed from one, and the
 // check that a mesh is bound at its skeleton's rest.
 
-use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{
+use gfg_anim::{
     check_bound_at_rest, model_matrices, skin_matrices, Pose, Skeleton, Transform, REST_TOLERANCE,
 };
+use glam::{Mat4, Quat, Vec3};
 
 use super::{arm, joint, near, same_turn, yaw};
 
@@ -25,7 +25,7 @@ fn skin_matrices_at_rest_are_the_root_frame_for_matching_binds() {
     // Inverse binds that match a turned, scaled rest pose, worked out from that pose.
     let joints = vec![
         joint("hips", None, Vec3::new(0.0, 0.0, 1.0)),
-        xrpg_anim::Joint {
+        gfg_anim::Joint {
             name: "spine".to_string(),
             parent: Some(0),
             rest: Transform {

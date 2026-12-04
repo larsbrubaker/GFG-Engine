@@ -5,7 +5,7 @@
 // search setup a mesh keeps from its first search changes neither the mesh nor its routes.
 
 use super::{box_field, g, p, square, Lcg};
-use xrpg_pathing::{MeshSearch, NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
+use gfg_pathing::{MeshSearch, NavMesh, Point, Polygon, Sheet, Solid, TiledNavMesh};
 
 /// Triangles at every angle, one in each cell of a grid, some cells left empty.
 fn triangle_field(seed: u64, size: i64, cells: i64) -> Vec<Polygon> {

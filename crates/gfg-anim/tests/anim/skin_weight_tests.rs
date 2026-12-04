@@ -8,7 +8,7 @@
 // or normalisation, sparse storage, the wrong count, a view whose stride is shorter than an
 // item, a bone past the skin, and weights that are not a number, negative or all zero.
 
-use xrpg_anim::{glb_buffers, parse_glb, read_rig_from, read_skin_weights, AnimError, BoneWeights};
+use gfg_anim::{glb_buffers, parse_glb, read_rig_from, read_skin_weights, AnimError, BoneWeights};
 
 use super::test_glb::{floats, RigFile, FIRST_EXTRA, JOINTS, POSITIONS, WEIGHTS};
 

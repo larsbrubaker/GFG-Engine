@@ -1,9 +1,9 @@
 // MatterSlice's `PathSolverTests`, case for case, with the routes it expects: a square with a
 // square hole, a plain square, and a room with two pillars and a notch in its wall.
 
-use xrpg_pathing::polygons::{find_crossing_points, move_point_inside_boundary, point_is_inside};
-use xrpg_pathing::segments::on_segment;
-use xrpg_pathing::{polygons_from_string, PathFinder, Point, Polygons};
+use gfg_pathing::polygons::{find_crossing_points, move_point_inside_boundary, point_is_inside};
+use gfg_pathing::segments::on_segment;
+use gfg_pathing::{polygons_from_string, PathFinder, Point, Polygons};
 
 fn p(x: i64, y: i64) -> Point {
     Point::new(x, y)

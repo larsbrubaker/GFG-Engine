@@ -5,7 +5,7 @@
 //! count read can ask for more memory than the remaining bytes could fill (`KeptReader::count`).
 //! Numbers are little-endian; a float is kept as its bits, so it reads back bit for bit.
 //!
-//! The renderer's byte form of a whole model (`xrpg_render::model`'s `kept`) writes through the
+//! The renderer's byte form of a whole model (a renderer's model cache) writes through the
 //! same two types, so there is one checked reader of kept bytes. What a skeleton and a clip
 //! write, and the checks reading them back goes through, are in `skeleton/kept.rs` and
 //! `clip/kept.rs`, beside the private fields they reach.

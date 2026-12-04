@@ -4,8 +4,8 @@
 // side; a target at the eyes turns nothing; weight 0 leaves the clip bit for bit and a weight
 // between eases each bone part way; no bone rolls; a bad look or a bad chain is refused.
 
+use gfg_anim::{Aim, AimBone, Look, Pose, Skeleton};
 use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{Aim, AimBone, Look, Pose, Skeleton};
 
 use super::joint;
 
@@ -161,7 +161,7 @@ fn no_bone_rolls() {
     let target = EYES + Vec3::new(-2.0, 2.0, 1.5);
     (bound.apply(&skeleton, &mut pose, Look::new(target, 1.0).expect("look"))).expect("applies");
     let mut placed = Vec::new();
-    xrpg_anim::model_matrices(&skeleton, &pose, &mut placed).expect("matrices");
+    gfg_anim::model_matrices(&skeleton, &pose, &mut placed).expect("matrices");
     // The eyes' side axis (X) stays level: the turn is a pitch, then a yaw about up.
     let side = placed[HEAD].transform_vector3(Vec3::X);
     assert!(side.z.abs() < 1e-5, "{side}");
@@ -224,7 +224,7 @@ fn no_bone_rolls_while_a_pitched_look_eases_and_the_head_eases_part_way() {
         ))
         .expect("applies");
         let mut placed = Vec::new();
-        xrpg_anim::model_matrices(&skeleton, &pose, &mut placed).expect("matrices");
+        gfg_anim::model_matrices(&skeleton, &pose, &mut placed).expect("matrices");
         for bone in [NECK, HEAD] {
             let side = placed[bone].transform_vector3(Vec3::X);
             assert!(

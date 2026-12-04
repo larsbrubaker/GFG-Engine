@@ -1,8 +1,8 @@
 //! The handshake: what `initialize` tells a client, and which protocol version the two settle
 //! on. Part of the `protocol` test binary; `support` supplies the server.
 
+use gfg_mcp::SUPPORTED_PROTOCOL_VERSIONS;
 use serde_json::json;
-use xrpg_mcp::SUPPORTED_PROTOCOL_VERSIONS;
 
 use crate::support::{reply_text, result, server, INSTRUCTIONS};
 

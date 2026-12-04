@@ -3,8 +3,8 @@
 // and what stands in the way on it grown by the walker's radius and taken away.
 
 use super::{p, square};
-use xrpg_pathing::nav_region::region_within;
-use xrpg_pathing::{NavMesh, Point, Sheet, Solid};
+use gfg_pathing::nav_region::region_within;
+use gfg_pathing::{NavMesh, Point, Sheet, Solid};
 
 fn on(mesh: &NavMesh, point: Point) -> bool {
     !mesh.polygons_containing(point, Sheet::GROUND).is_empty()

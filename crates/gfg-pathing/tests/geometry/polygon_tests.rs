@@ -1,12 +1,12 @@
 // One polygon, and a set of them, against a point or a segment: inside and outside with holes,
 // crossings in order, the nearest way back onto an outline.
 
-use xrpg_pathing::polygons::{
+use gfg_pathing::polygons::{
     find_crossing_points, find_intersection, move_point_inside_boundary, point_is_inside,
     skip_same, touching_edge,
 };
-use xrpg_pathing::segments::{self, point_in_polygon};
-use xrpg_pathing::{
+use gfg_pathing::segments::{self, point_in_polygon};
+use gfg_pathing::{
     polygons_bounds, polygons_from_string, polygons_to_string, Intersection, Point, PolyPoint,
     Polygons, Rect,
 };

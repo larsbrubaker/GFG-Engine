@@ -4,8 +4,8 @@
 // does; each source is read back with its own twist and share; and a twist that follows no
 // bone, or one bone twice, is refused in words.
 
+use gfg_anim::{Drivers, Pose, Transform};
 use glam::{Quat, Vec3};
-use xrpg_anim::{Drivers, Pose, Transform};
 
 use super::drive_tests::{
     about, axis_of, close, limb, rest, turned_by, twist, twist_of_all, HAND_AT,

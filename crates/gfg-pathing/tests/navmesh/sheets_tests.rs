@@ -4,7 +4,7 @@
 // input in any order.
 
 use super::{g, p, square, Lcg};
-use xrpg_pathing::{MeshInputError, MeshSearch, NavMesh, Point, Polygon, Seam, Sheet};
+use gfg_pathing::{MeshInputError, MeshSearch, NavMesh, Point, Polygon, Seam, Sheet};
 
 /// The ring round a pillar from (1000, 1000) to (2000, 2000), inside (0, 0) to (3000, 3000), in
 /// the order a walker goes round it counter-clockwise from the south-west: every piece but the

@@ -3,7 +3,7 @@
 // distance map, and optimized with an inset and the distance map; both routes must exist and
 // stay inside the outlines.
 
-use xrpg_pathing::{polygons_from_string, PathFinder, Point};
+use gfg_pathing::{polygons_from_string, PathFinder, Point};
 
 fn route_stays_inside(outline: &str, start: (i64, i64), end: (i64, i64)) {
     let boundary = polygons_from_string(outline);

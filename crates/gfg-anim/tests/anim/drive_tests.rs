@@ -4,11 +4,11 @@
 // swing alone gives no twist, the driven bone keeps its length, no far bone moves by a bit and a
 // far pose is untouched; each malformed twist is refused in words naming the bone and why.
 
-use glam::{Mat4, Quat, Vec3};
-use xrpg_anim::{
+use gfg_anim::{
     model_matrices, read_rig, DrivenReading, Drivers, Joint, Pose, Skeleton, SourceReading,
     Transform, Twist, TwistSource,
 };
+use glam::{Mat4, Quat, Vec3};
 
 use super::{joint, near, same_turn};
 
@@ -248,7 +248,7 @@ fn the_driven_bone_keeps_its_length() {
 fn hero() -> Skeleton {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../assets/meshes/body_human_heavy.glb"
+        "/tests/fixtures/body_human_heavy.glb"
     );
     let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let rig = read_rig(&bytes).expect("the hero reads").expect("a skin");

@@ -4,7 +4,7 @@
 // and CUBICSPLINE, laid over a face's values at a weight, and each malformed file is refused
 // in words naming it.
 
-use xrpg_anim::{read_face_clip, CurveKeys};
+use gfg_anim::{read_face_clip, CurveKeys};
 
 use super::drive_tests::limb;
 use super::face_tests::test_face;
