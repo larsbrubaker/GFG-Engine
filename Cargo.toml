@@ -49,7 +49,7 @@ glam = { version = "0.30", default-features = false, features = ["std"] }
 wgpu = { version = "29", default-features = false, features = ["wgsl"] }
 bytemuck = { version = "1", features = ["derive"] }
 agg-gui = { version = "0.7.13", default-features = false }
-agg-gui-wgpu = { version = "0.9.0", default-features = false }
+agg-gui-wgpu = { version = "0.9.1", default-features = false }
 gltf = { version = "1", default-features = false, features = ["utils", "names", "extras", "KHR_materials_emissive_strength"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
