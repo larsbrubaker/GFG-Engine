@@ -4,8 +4,9 @@
 #   fmt     cargo fmt --check for every member (never our libraries in libs/)
 #   clippy  cargo clippy --workspace --all-targets -- -D warnings
 #   tests   cargo test --workspace
-#   wasm    cargo build --target wasm32-unknown-unknown --workspace: every GFG crate runs in a
-#           browser, so a crate that stops building there fails here, not in a game's web build
+#   wasm    cargo build --target wasm32-unknown-unknown --workspace --exclude gfg-art: every GFG
+#           crate but the native art bridge runs in a browser, so a crate that stops building
+#           there fails here, not in a game's web build
 # Usage: scripts/gates.sh   (run scripts/setup.sh once first, so libs/ resolves)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,5 +25,5 @@ members=$(cargo metadata --no-deps --format-version 1 \
 step fmt cargo fmt --check $members
 step clippy cargo clippy --workspace --all-targets -- -D warnings
 step tests cargo test --workspace
-step wasm cargo build --target wasm32-unknown-unknown --workspace
+step wasm cargo build --target wasm32-unknown-unknown --workspace --exclude gfg-art
 echo "gates: all passed"

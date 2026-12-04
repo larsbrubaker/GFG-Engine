@@ -6,10 +6,12 @@
 # Members, each under crates/: deterministic math (gfg-math: exact facings), movement input and
 # the walker (gfg-drive), the lean 3D scene renderer (gfg-scene), the animation runtime (gfg-anim: skeletons, clips, poses, skin
 # matrices, faces, reaching and aiming), polygon pathing (gfg-pathing: MatterSlice's path finder
-# and navigation meshes) and the MCP developer-tools server (gfg-mcp). Every member builds for
-# wasm32-unknown-unknown: the browser is a first-class platform for our games.
+# and navigation meshes), the MCP developer-tools server (gfg-mcp) and the art bridge (gfg-art,
+# a native developer tool). Every member but the art bridge builds for wasm32-unknown-unknown:
+# the browser is a first-class platform for our games.
 #
-# Our own libraries (clipper2-rust; agg-gui with agg-rust and tess2-rust, for the scene renderer)
+# Our own libraries (clipper2-rust; agg-gui with agg-rust and tess2-rust, for the scene renderer;
+# solidmesh with manifold-rust, for the art bridge's mesh reduction)
 # are reached through libs/, links that `scripts/setup.sh` makes: to a working checkout in
 # ../rust-apps when one is there, else to the library's submodule. The crates depend on our
 # libraries by version, and [patch.crates-io] below points each at libs/. A game that takes
@@ -27,8 +29,9 @@ members = [
     "crates/gfg-pathing",
     "crates/gfg-mcp",
     "crates/gfg-combat",
+    "crates/gfg-art",
 ]
-exclude = ["libs", "clipper2-rust", "agg-gui", "agg-rust", "tess2-rust"]
+exclude = ["libs", "clipper2-rust", "agg-gui", "agg-rust", "tess2-rust", "solidmesh", "manifold-rust"]
 
 [workspace.package]
 version = "0.1.0"
@@ -62,6 +65,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 spade = { version = "2.15", default-features = false, features = ["std"] }
 clipper2-rust = "1.3.0"
+solidmesh-mesh = "0.7.11"
+solidmesh-math = "0.7.11"
+# JPEG encoding of a baked model's textures (gfg-art's `meshy bake`): pure Rust under MIT/Apache.
+jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 gfg-math = { path = "crates/gfg-math" }
 gfg-drive = { path = "crates/gfg-drive" }
 gfg-combat = { path = "crates/gfg-combat" }
@@ -69,6 +76,7 @@ gfg-scene = { path = "crates/gfg-scene" }
 gfg-anim = { path = "crates/gfg-anim" }
 gfg-pathing = { path = "crates/gfg-pathing" }
 gfg-mcp = { path = "crates/gfg-mcp" }
+gfg-art = { path = "crates/gfg-art" }
 
 [profile.dev]
 opt-level = 1
@@ -84,3 +92,5 @@ debug = false
 clipper2-rust = { path = "libs/clipper2-rust" }
 agg-gui = { path = "libs/agg-gui/agg-gui" }
 agg-gui-wgpu = { path = "libs/agg-gui/agg-gui-wgpu" }
+solidmesh-mesh = { path = "libs/solidmesh/crates/polygon-mesh" }
+solidmesh-math = { path = "libs/solidmesh/crates/vector-math" }

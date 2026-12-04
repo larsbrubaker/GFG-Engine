@@ -1,0 +1,49 @@
+# gfg-art: the art bridge every Great Friends game makes its art with, a native command-line tool
+# (`cargo run -p gfg-art -- --help`, run in a game's checkout) and the library a game's own art
+# tool builds on. It generates images with the OpenAI Images API, brings Meshy's generated models
+# in and bakes them in a headless Blender with the scripts in blender/, writing each result with
+# the hash and origin record an asset entry records. No game crate depends on it and it never
+# builds for the browser: scripts/gates.sh leaves it out of the wasm step.
+[package]
+name = "gfg-art"
+description = "The Great Friends Games art bridge: OpenAI images, Meshy models and headless Blender bakes, from the command line"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gfg-art"
+path = "src/main.rs"
+
+[dependencies]
+# HTTPS to the Images and Meshy APIs: blocking, small, pure-Rust TLS (rustls with ring); MIT/Apache.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+# The APIs return images as base64; every record carries a sha256.
+base64 = "0.22"
+sha2 = "0.10"
+# Reading a model's triangles: the glTF reader and the matrix maths, both pure Rust (MIT/Apache),
+# with gfg-anim's glb parse, the one a game's loader uses.
+gltf = { workspace = true }
+glam = { workspace = true }
+gfg-anim = { workspace = true }
+# Decoding the PNG textures Blender writes, which `meshy bake` re-encodes as JPEG with per-map
+# quality and chroma subsampling (`glb_jpeg.rs`).
+png = { workspace = true }
+jpeg-encoder = { workspace = true }
+# `reduce`: solidmesh's quadric reducer and its point-to-surface distances (our own library,
+# pure Rust, BSD-2-Clause), and the vectors it takes.
+solidmesh-mesh = { workspace = true }
+solidmesh-math = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The JPEG decoder the scene renderer reads a baked model's maps with, so a test holds the
+# re-encoded maps to what a game decodes. Tests only: the tool never links the GPU crates.
+gfg-scene = { workspace = true }
+
+# The workspace lints: `todo!()` and `unimplemented!()` are refused everywhere (root Cargo.toml).
+[lints]
+workspace = true

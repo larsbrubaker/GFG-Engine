@@ -10,3 +10,9 @@
 [submodule "tess2-rust"]
 	path = tess2-rust
 	url = https://github.com/larsbrubaker/tess2-rust
+[submodule "solidmesh"]
+	path = solidmesh
+	url = https://github.com/larsbrubaker/solidmesh
+[submodule "manifold-rust"]
+	path = manifold-rust
+	url = https://github.com/larsbrubaker/manifold-rust
