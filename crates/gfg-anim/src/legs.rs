@@ -19,6 +19,9 @@
 //! it out. A foot in the air travels in the body's frame, from where it lifted to where it will
 //! land, so it stays in its room while the body turns under it.
 //!
+//! A walker with physical legs tells the gait the truth with `Gait::stand_at`: a foot that was
+//! stopped short of where the gait planted it, or slipped, steps on from where it really is.
+//!
 //! `posture` carries the body over the legs: it rises, lowers, pitches and rolls on springs
 //! (weight shift, inertia, the ground under the feet, an asked-for crouch), and its body matrix is
 //! what `Gait::poses` solves the knees from, so the legs follow every tilt organically.
@@ -418,6 +421,19 @@ impl Gait {
                     duration,
                     home,
                 });
+            }
+        }
+    }
+
+    /// Tells the gait where leg `leg`'s planted foot really stands, in the world. For a walker
+    /// whose legs are physical: a foot stopped short by something in its way, or one that
+    /// slipped, is not where the gait put it, and the gait must step from where it is. A foot
+    /// in the air, or a leg that does not exist, is left alone. A foot moved out of its room
+    /// steps at the next update.
+    pub fn stand_at(&mut self, leg: usize, at: Vec3) {
+        if let Some(foot) = self.feet.get_mut(leg) {
+            if foot.swing.is_none() {
+                foot.at = at;
             }
         }
     }

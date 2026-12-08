@@ -157,3 +157,38 @@ fn a_turning_body_steps_its_feet_around() {
         assert!((l.foot - home).length() <= spec().settle + 1e-4);
     }
 }
+
+#[test]
+fn a_foot_told_where_it_really_stands_steps_on_from_there() {
+    let mut p = pose(Vec3::ZERO, Vec2::new(2.0, 0.0));
+    let mut g = Gait::new(hexapod(), spec(), &p);
+    // A planted foot that was stopped well behind where the gait put it.
+    let was = g.feet()[0].at;
+    let real = was - Vec3::X * 1.2;
+    g.stand_at(0, real);
+    assert_eq!(g.feet()[0].at, real, "the gait takes the foot's real place");
+    assert_eq!(g.feet()[0].lift, 0.0, "it is still planted");
+    // A leg that does not exist is nothing to tell.
+    g.stand_at(99, real);
+    // Walking on, that foot lifts from where it is and lands back in reach.
+    let dt = 1.0 / 60.0;
+    let mut lifted = false;
+    for _ in 0..120 {
+        p.position += (p.velocity * dt).extend(0.0);
+        g.update(dt, &p);
+        let foot = g.feet()[0];
+        if foot.lift > 0.0 && !lifted {
+            lifted = true;
+        }
+        // In the air it is left alone.
+        if foot.lift > 0.0 {
+            g.stand_at(0, real);
+            assert_eq!(g.feet()[0].at, foot.at, "a foot in the air is not moved");
+        }
+    }
+    assert!(lifted, "the foot stepped");
+    for l in g.poses(body(&p)) {
+        let reach = (l.foot - l.hip).length();
+        assert!(reach < 1.6 + 2.0 + 0.6, "no foot is left behind: {reach}");
+    }
+}
