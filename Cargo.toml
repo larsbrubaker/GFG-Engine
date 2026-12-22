@@ -55,8 +55,8 @@ wgpu = { version = "29", default-features = false, features = ["wgsl"] }
 # without a GPU; the same version wgpu uses.
 naga = { version = "29", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
-agg-gui = { version = "0.8.0", default-features = false }
-agg-gui-wgpu = { version = "0.10.0", default-features = false }
+agg-gui = { version = "0.9.0", default-features = false }
+agg-gui-wgpu = { version = "0.11.0", default-features = false }
 gltf = { version = "1", default-features = false, features = ["utils", "names", "extras", "KHR_materials_emissive_strength"] }
 # A glb's textures: JPEG (a generated model's, a fifth the bytes) and PNG, both pure Rust.
 zune-jpeg = "0.5"
@@ -64,9 +64,9 @@ png = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 spade = { version = "2.15", default-features = false, features = ["std"] }
-clipper2-rust = "1.3.0"
-solidmesh-mesh = "0.7.11"
-solidmesh-math = "0.7.11"
+clipper2-rust = "2.0.0"
+solidmesh-mesh = "0.8.14"
+solidmesh-math = "0.8.14"
 # JPEG encoding of a baked model's textures (gfg-art's `meshy bake`): pure Rust under MIT/Apache.
 jpeg-encoder = { version = "0.7", default-features = false, features = ["std"] }
 gfg-math = { path = "crates/gfg-math" }
