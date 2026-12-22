@@ -69,6 +69,9 @@ HANDLE_SECTORS = 24
 # The head's search: the front-to-back places tried either side of the skull's middle and the
 # step between them, and the step the item is lowered by, metres.
 SEARCH_REACH = 0.03
+# The same for a piece that covers a region: the cloth it hides (a hood hanging behind) moves the
+# head's measured middle back from the face the piece sits by.
+COVERED_REACH = 0.06
 SEARCH_STEP = 0.005
 DROP_STEP = 0.001
 # How far from a piece's surface a point is judged inside it by the nearest face's normal: past
@@ -347,7 +350,8 @@ def place_head(obj, fit, measured, item):
     lowest = min(v.z for v in verts)
     top = max(p.z for p in skin)
     best = None
-    steps = int(round(SEARCH_REACH / SEARCH_STEP))
+    reach = COVERED_REACH if covers else SEARCH_REACH
+    steps = int(round(reach / SEARCH_STEP))
     for k in range(-steps, steps + 1):
         y = centre[1] + k * SEARCH_STEP
         # From where its lowest point clears the crown, down in coarse steps, then fine ones.

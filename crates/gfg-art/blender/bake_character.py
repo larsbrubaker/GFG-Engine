@@ -11,8 +11,8 @@
 #
 # The sculpt must stand in the A pose of character_rig.py facing glTF's +Z, as Meshy delivers a
 # figure drawn from the front. The mesh is laid out on its texture by character_unwrap.py, the
-# head's share enlarged (`HEAD_SHARE`), since a face is what is looked at closest; the normals are
-# baked by character_normal.py. Metal is taken off where the sculpt is as rough as cloth
+# head's share enlarged (`HEAD_SHARE`), since a face is what is looked at closest; the maps are
+# baked by character_passes.py. Metal is taken off where the sculpt is as rough as cloth
 # (`CLOTH_ROUGH`).
 
 import json
@@ -29,7 +29,7 @@ import bake_common as bc  # noqa: E402
 import bake_detail as bd  # noqa: E402
 import body_dims  # noqa: E402
 import character_glb  # noqa: E402
-import character_normal  # noqa: E402
+import character_passes  # noqa: E402
 import character_regions  # noqa: E402
 import character_rig as rig  # noqa: E402
 import character_unwrap  # noqa: E402
@@ -113,7 +113,7 @@ def main():
         high = imported(given["original"], "original")
         high.data.transform(place)
         high.data.update()
-        with character_normal.baking():
+        with character_passes.baking():
             low, used = bd.bake_onto(low, [[high]], side, cage=float(given["cage"]),
                                      reach=float(given["reach"]), textured_metal=True)
         bpy.data.objects.remove(high)
