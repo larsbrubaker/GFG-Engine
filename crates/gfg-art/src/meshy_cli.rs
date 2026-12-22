@@ -10,6 +10,7 @@ use crate::cli::{load_config, required, resolve, say, Common, Context, Parsed};
 use crate::key::{env_file_to_read, find_root, resolve_named_key, MESHY_KEY_VAR};
 use crate::meshy;
 use crate::meshy_bake;
+use crate::meshy_character::{character_problem, character_script};
 use crate::{ArtError, Result};
 
 /// The root of the checkout the tool runs in, which every item's recipe is under.
@@ -114,8 +115,12 @@ pub(crate) fn blender(
     // checked before Blender is looked for, so a machine without them, a recipe that cannot be
     // placed on that body, or a script reading a file not ours, hears so first.
     let (recipe, _) = meshy_bake::checked_model(&root, &item)?;
-    if let Some(body) = &body {
+    if let Some(body) = body.as_ref().filter(|_| recipe.character.is_none()) {
         meshy_bake::fit_problem(&root, &item, &recipe, body, target.as_deref())?;
+    }
+    if let Some(character) = recipe.character.as_ref().filter(|_| baked.is_none()) {
+        let target = target.as_deref().map(Path::new);
+        character_problem(&root, &item, character, body.as_deref(), target)?;
     }
     let baked = baked.map(|b| resolve(context, Path::new(&b)));
     if let Some(baked) = baked.as_ref().filter(|b| !b.is_file()) {
@@ -128,6 +133,7 @@ pub(crate) fn blender(
     let script = match (&baked, &body) {
         (Some(_), _) => meshy_bake::check_script(),
         (None, Some(body)) => root.join(meshy_bake::body_script(body)),
+        (None, None) if recipe.character.is_some() => character_script(),
         (None, None) => meshy_bake::bake_script(),
     };
     meshy_bake::own_files_only(&root, &script)?;

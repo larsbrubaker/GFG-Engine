@@ -10,10 +10,12 @@ macro_rules! art_commands_help {
     () => {
         "\
   image --prompt <text> --out <path.png> [--size WxH] [--quality low|medium|high|auto]
-        [--transparent] [--model <id>]
+        [--transparent] [--model <id>] [--reference <path.png>]...
       Generates one image with the OpenAI Images API and writes it as a PNG, with
       <path.png>.origin.json beside it (format, kind, model, prompt, size, quality,
-      background, sha256, bytes, license). Prints the path, its bytes and its sha256.
+      background, sha256, bytes, license). Each --reference (at most 16 PNGs) is a picture the
+      image is drawn from, in the order the prompt speaks of them (a pose to stand in, a
+      portrait to match), sent with the prompt and named in the record with its sha256. Prints the path, its bytes and its sha256.
   models
       Lists the model ids the key can use whose id says `image`, then the count of all ids.
   reduce --in <full.glb> --out <small.glb> --triangles <N> [--tolerance <percent>]
@@ -106,6 +108,14 @@ macro_rules! art_commands_help {
       body's glb, and --out must be named gear_<id>.<body>.glb; refused before Blender runs without
       a fit, that script or that name. Prints the reduction's lines, each texture's bytes, the mesh's,
       the total, the file's bytes and sha256 and the record's path.
+      A recipe with a `character` ({\"body\": a body's id, with an optional depth_m, shin_m and
+      regions, the parts a worn piece hides)
+      is a whole figure drawn in an A pose, longest_side_m its height: Meshy is asked to build
+      it in that pose, and the bake runs bake_character.py instead, which skins the reduced
+      mesh to that body's skeleton (assets/meshes/body_<body>.glb, which must be ours and is
+      among the record's inputs), brings it to its rest and writes it with the body's nodes,
+      skin and clips. --out must then be named body_<id>.glb, --body is refused, texture_px may
+      be 2048, and the default side and the budget are art/character.json's.
   meshy check --item <id> --baked <path.glb> [--out <path.png>] [--config <path>]
       Renders the baked mesh (left, or below for a wide item) beside the model it was baked
       from (its original or retextured.glb), both turned

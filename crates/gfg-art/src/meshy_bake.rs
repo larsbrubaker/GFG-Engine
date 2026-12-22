@@ -22,7 +22,10 @@
 // the bake's rays reach, from the reduction's measured deviation: the cage is half again that
 // distance plus 2 mm, the reach twice the cage, so every texel's ray meets the original however
 // the reduced surface strays from it, within what was measured. Blender writes the textures as
-// PNG; each is then re-encoded as JPEG with its map's settings, `meshy.textures`
+// PNG; a recipe with a `character` runs `bake_character.py` instead, which makes a rigged game
+// body on the skeleton its recipe names, that body's `.glb` among the record's inputs, at the
+// texture side and budget `art/character.json` gives a character (`meshy_character.rs`). Each texture is
+// then re-encoded as JPEG with its map's settings, `meshy.textures`
 // (`glb_jpeg.rs`). The result is refused when its bytes are over `meshy.budget_bytes`, naming
 // each texture's bytes and the mesh's. Its origin
 // record (`MeshyBakeRecord`) is the derived record the Blender runner writes (the script, the
@@ -50,6 +53,7 @@ use crate::bake_scan::{declared_scans, ARCHIVE_LICENSE};
 use crate::blender;
 use crate::config::{BridgeConfig, MeshySettings};
 use crate::glb_jpeg::{reencode_textures, TextureEncoding};
+use crate::meshy_character::{character_problem, character_script, script_args, CharacterSettings};
 use crate::meshy_recipe::{item_problem, load_recipe, original_path, recipe_path, MeshyRecipe};
 use crate::meshy_retexture::retextured_path;
 use crate::origin::{sha256_hex, sidecar_path, FileReport, MESHY_TOOL};
@@ -366,7 +370,7 @@ pub fn check_budget(bytes: &[u8], name: &str, budget: u64) -> Result<Vec<String>
     let lines = budget_lines(&images, rest, bytes.len() as u64);
     if bytes.len() as u64 > budget {
         return Err(ArtError::new(format!(
-            "{name} is {} bytes, over the budget of {budget} (meshy.budget_bytes): {}. Shrink \
+            "{name} is {} bytes, over the budget of {budget} (its budget_bytes in the settings' meshy): {}. Shrink \
              the largest: a texture_px of 512, a lower quality in meshy.textures, or fewer triangles",
             bytes.len(),
             lines.join("; ")
@@ -538,7 +542,19 @@ pub fn bake(run: &Run<'_>, out: &Path, printed: &mut dyn Write) -> Result<()> {
                 .tolerance
         }
     };
-    let texture_px = recipe.texture_px.unwrap_or(settings.texture_px);
+    let (default_px, budget) = match &recipe.character {
+        None if recipe.stand.is_some() => (
+            settings.texture_px,
+            settings.prop_budget_bytes.unwrap_or(settings.budget_bytes),
+        ),
+        None => (settings.texture_px, settings.budget_bytes),
+        Some(character) => {
+            character_problem(run.root, run.item, character, run.body, Some(out))?;
+            let own = CharacterSettings::load(run.root)?;
+            (own.texture_px, own.budget_bytes)
+        }
+    };
+    let texture_px = recipe.texture_px.unwrap_or(default_px);
     let original_file = model_path(run.root, run.item, &recipe);
     let (reduced, report) = reduce_glb(
         &original,
@@ -565,15 +581,21 @@ pub fn bake(run: &Run<'_>, out: &Path, printed: &mut dyn Write) -> Result<()> {
             )?;
             run.root.join(body_script(body))
         }
+        None if recipe.character.is_some() => character_script(),
         None => bake_script(),
     };
     let fit = match (run.body, &recipe.fit) {
-        (Some(_), Some(fit)) => Some(
-            serde_json::to_string(fit)
+        (Some(body), Some(fit)) => Some(
+            serde_json::to_string(&fit.on_body(body))
                 .map_err(|e| ArtError::new(format!("could not encode the fit: {e}")))?,
         ),
         _ => None,
     };
+    let skeleton: Vec<PathBuf> = recipe
+        .character
+        .iter()
+        .map(|c| c.body_glb(run.root))
+        .collect();
     let (stage, notes) = Stage::begin(out)?;
     for note in notes {
         say(printed, &note)?;
@@ -585,11 +607,18 @@ pub fn bake(run: &Run<'_>, out: &Path, printed: &mut dyn Write) -> Result<()> {
             ArtError::new(format!("could not write {}: {e}", reduced_file.display()))
         })?;
         let mut extra: Vec<String> = Vec::new();
+        match &recipe.character {
+            Some(character) => {
+                extra.extend(script_args(run.root, run.item, &recipe, character)?);
+            }
+            None => {
+                extra.extend(arg("item", run.item));
+                extra.extend(arg("longest-side", recipe.longest_side_m));
+            }
+        }
         for pair in [
-            arg("item", run.item),
             arg("original", original_file.display()),
             arg("reduced", reduced_file.display()),
-            arg("longest-side", recipe.longest_side_m),
             arg("texture-px", texture_px),
             arg("cage", format!("{cage:.6}")),
             arg("reach", format!("{reach:.6}")),
@@ -598,6 +627,11 @@ pub fn bake(run: &Run<'_>, out: &Path, printed: &mut dyn Write) -> Result<()> {
         }
         if let Some(fit) = &fit {
             extra.extend(arg("fit", fit));
+        }
+        if let Some(stand) = &recipe.stand {
+            let stand = serde_json::to_string(stand)
+                .map_err(|e| ArtError::new(format!("could not encode the stand: {e}")))?;
+            extra.extend(arg("stand", stand));
         }
         let result =
             blender::run_script(run.blender, &script, Some(run.root), Some(&staged), &extra)?
@@ -616,8 +650,8 @@ pub fn bake(run: &Run<'_>, out: &Path, printed: &mut dyn Write) -> Result<()> {
             sha256: sha256_hex(&bytes),
             ..result
         };
-        let lines = check_budget(&bytes, &name, settings.budget_bytes)?;
-        let mut made = record(run, "bake", &script, &result, &recipe, &[])?;
+        let lines = check_budget(&bytes, &name, budget)?;
+        let mut made = record(run, "bake", &script, &result, &recipe, &skeleton)?;
         made.reduce = Some(ReduceRecord {
             triangles: report.output_triangles,
             tolerance,

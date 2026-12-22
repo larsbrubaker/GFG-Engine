@@ -70,6 +70,15 @@ pub fn report_file(path: &Path) -> Result<FileReport> {
     })
 }
 
+/// A picture a generated image was drawn from: its path from the root of the checkout, and its
+/// sha256.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReferencePicture {
+    pub path: String,
+    pub sha256: String,
+}
+
 /// The `origin` sidecar of a generated image, in the key order it is written.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,8 +89,12 @@ pub struct GeneratedOrigin {
     pub prompt: String,
     pub size: String,
     pub quality: String,
-    /// `transparent` or `opaque`: what the image's background was asked to be.
+    /// `transparent` or `opaque`: what the image's background was asked to be (`auto`, left to
+    /// the model).
     pub background: String,
+    /// The pictures it was drawn from, in the order the prompt speaks of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<ReferencePicture>,
     pub sha256: String,
     pub bytes: u64,
     pub license: String,
@@ -203,6 +216,16 @@ pub struct Provenance<'a> {
 /// Writes a generated image to `out` (making its folder) and its origin sidecar beside it.
 /// Returns the image's report; the sidecar's path is [`sidecar_path`].
 pub fn write_generated(out: &Path, png: &[u8], asked: &Provenance<'_>) -> Result<FileReport> {
+    write_generated_from(out, png, asked, Vec::new())
+}
+
+/// As [`write_generated`], for an image drawn from `references`, which its sidecar names.
+pub fn write_generated_from(
+    out: &Path,
+    png: &[u8],
+    asked: &Provenance<'_>,
+    references: Vec<ReferencePicture>,
+) -> Result<FileReport> {
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         fs::create_dir_all(dir)
             .map_err(|e| ArtError::new(format!("could not create {}: {e}", dir.display())))?;
@@ -227,6 +250,7 @@ pub fn write_generated(out: &Path, png: &[u8], asked: &Provenance<'_>) -> Result
             "opaque"
         }
         .to_string(),
+        references,
         sha256: report.sha256.clone(),
         bytes: report.bytes,
         license: GENERATED_LICENSE.to_string(),

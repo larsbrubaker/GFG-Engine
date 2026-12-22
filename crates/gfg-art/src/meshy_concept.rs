@@ -4,7 +4,7 @@
 // multi-image-to-3D (several) as one task that builds the mesh and paints it with the recipe's
 // texture prompt (meshy_api.rs's `ConceptRequest`). Text-to-3D cannot hold an item to a drawn
 // proportion; a concept can, so Meshy is asked not to enhance the pictures unless the recipe says
-// `image_enhancement: true`.
+// `image_enhancement: true`. A character (`meshy_character.rs`) is asked for in an A pose.
 //
 // The task's route (its `kind`), its id, the sha256 of each picture and of the texture prompt are
 // written into the recipe the moment Meshy gives the id, so `--resume` waits on that task and
@@ -21,6 +21,7 @@ use std::path::Path;
 use crate::config::MeshySettings;
 use crate::meshy::{finish, say, Api, Finish};
 use crate::meshy_api::{self, png_data_uri, ConceptRequest};
+use crate::meshy_character::POSE_MODE;
 use crate::meshy_recipe::{Generation, MeshyRecipe};
 use crate::origin::sha256_hex;
 use crate::{ArtError, Result};
@@ -203,6 +204,8 @@ pub fn generate(
             ai_model: &ai_model,
             texture_prompt: recipe.texture_prompt.as_deref().unwrap_or_default(),
             image_enhancement: recipe.image_enhancement.unwrap_or(false),
+            hd_texture: recipe.hd_texture.unwrap_or(false),
+            pose_mode: recipe.character.as_ref().map(|_| POSE_MODE),
         };
         let route = request.route();
         let id = meshy_api::create_task(&settings.image_endpoint, route, key, &request.body())?;

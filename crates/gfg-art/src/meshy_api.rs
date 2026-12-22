@@ -89,9 +89,14 @@ pub struct ConceptRequest<'a> {
     /// Each picture as a `data:image/png;base64,` URI, the front first.
     pub images: &'a [String],
     pub ai_model: &'a str,
+    /// What the model is painted as; empty, it is painted from the pictures alone.
     pub texture_prompt: &'a str,
     /// Whether Meshy may redraw the pictures before it builds: off keeps a drawn concept exact.
     pub image_enhancement: bool,
+    /// Whether Meshy paints at its highest texture resolution.
+    pub hd_texture: bool,
+    /// The pose a figure is built in (`a-pose`); an item has none.
+    pub pose_mode: Option<&'a str>,
 }
 
 impl ConceptRequest<'_> {
@@ -112,11 +117,19 @@ impl ConceptRequest<'_> {
             "ai_model": self.ai_model,
             "should_texture": true,
             "enable_pbr": true,
-            "texture_prompt": self.texture_prompt,
             "image_enhancement": self.image_enhancement,
             "should_remesh": false,
             "target_formats": ["glb"],
         });
+        if !self.texture_prompt.is_empty() {
+            body["texture_prompt"] = json!(self.texture_prompt);
+        }
+        if self.hd_texture {
+            body["hd_texture"] = json!(true);
+        }
+        if let Some(pose) = self.pose_mode {
+            body["pose_mode"] = json!(pose);
+        }
         match self.images {
             [one] => body["image_url"] = json!(one),
             many => body["image_urls"] = json!(many),

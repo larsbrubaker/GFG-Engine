@@ -16,16 +16,24 @@
 //   made an arming sword's one-hand grip), the parts beyond its ends keeping their shapes.
 // - `head`: on the skull. `up` and `front` are the item's up and the way its face opening
 //   looks; it is centred over the skull and lowered until its surface is `clear_m` off the
-//   head's and neck's skin, scaled by `scale` first when the recipe gives one.
+//   head's and neck's skin, scaled by `scale` first when the recipe gives one: one number, or
+//   three along the body's axes (across, forward, up).
 // - `forearm_l`: strapped on the left forearm. `out` is the way its face looks (away from the
 //   arm), `up` the way its top faces; its centre (or `arm_at`, a point of its back beside what
 //   stands off it) lies over the forearm `along` of the way from the elbow to the wrist, and
 //   every part of its back stands `clear_m` off the arm's skin under it.
 //
+// One body may need its own numbers: `bodies` gives, by the body's id, the `scale` and `clear_m`
+// used on it in place of the fit's, and the regions of it the piece `covers` (a helm, the hood),
+// which the game hides and the placing is not held clear of (`Fit::on_body`). Only a head piece
+// has them.
+//
 // `found` says how the numbers were measured, so the next person can measure them again. The
 // recipe carries `format` 1 with or without a fit (an optional field); unknown fields are
 // refused, and each field is checked for the placement that uses it, with a message saying what
 // it may be.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +46,41 @@ pub const CLEAR_MAX_M: f64 = 0.05;
 /// The range a head's scale may take: a generated helm is sized by its recipe's length and
 /// scaled only to sit on the skull.
 pub const SCALE_RANGE: (f64, f64) = (0.5, 2.0);
+
+/// A head piece's scale: one number, or three along the body's axes (across, forward, up).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Scale {
+    /// The same every way.
+    Even(f64),
+    /// Across, forward, up.
+    Axes([f64; 3]),
+}
+
+impl Scale {
+    /// The scale across, forward and up.
+    pub fn axes(self) -> [f64; 3] {
+        match self {
+            Scale::Even(scale) => [scale; 3],
+            Scale::Axes(axes) => axes,
+        }
+    }
+}
+
+/// What a fit does otherwise on one body (the header).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BodyFit {
+    /// In place of the fit's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<Scale>,
+    /// In place of the fit's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_m: Option<f64>,
+    /// The regions of the body the piece hides: what its look's `covers` names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<String>,
+}
 
 /// Where an item sits on a real body, in its own frame (the header).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -79,7 +122,14 @@ pub struct Fit {
     pub arm_at: Option<[f64; 3]>,
     /// Head: the scale it is given before it is placed; absent, 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scale: Option<f64>,
+    pub scale: Option<Scale>,
+    /// Head: what is otherwise on a body, by its id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub bodies: BTreeMap<String, BodyFit>,
+    /// Head: the regions of the body left out of the placing, set by `on_body` from `bodies`; a
+    /// recipe names them there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<String>,
     /// How the numbers were measured.
     pub found: String,
 }
@@ -125,12 +175,29 @@ fn range_problem(name: &str, value: f64, low: f64, high: f64, what: &str) -> Opt
         .then(|| format!("fit.{name} {value} must be {what}, from {low} to {high}"))
 }
 
+/// Why a head's `scale` (named `name`) is out of `SCALE_RANGE`, if it is.
+fn scale_problem(name: &str, scale: Scale) -> Option<String> {
+    let (low, high) = SCALE_RANGE;
+    (scale.axes().into_iter()).find_map(|v| range_problem(name, v, low, high, "a scale"))
+}
+
 impl Fit {
+    /// The fit as `body` takes it: its own numbers in place of the fit's, and what is covered.
+    pub fn on_body(&self, body: &str) -> Fit {
+        let mut fit = self.clone();
+        if let Some(own) = std::mem::take(&mut fit.bodies).remove(body) {
+            fit.scale = own.scale.or(fit.scale);
+            fit.clear_m = own.clear_m.or(fit.clear_m);
+            fit.covers = own.covers;
+        }
+        fit
+    }
+
     /// The fields the placement `on` uses, which the fit must give; the rest it must leave out.
     fn fields(on: &str) -> &'static [&'static str] {
         match on {
             "hand_r" | "hand_l" => &["handle", "edge", "gap_m", "grip_length_m"],
-            "head" => &["up", "front", "clear_m", "scale"],
+            "head" => &["up", "front", "clear_m", "scale", "bodies"],
             _ => &["up", "out", "clear_m", "along", "arm_at"],
         }
     }
@@ -159,10 +226,11 @@ impl Fit {
             ("along", self.along.is_some()),
             ("arm_at", self.arm_at.is_some()),
             ("scale", self.scale.is_some()),
+            ("bodies", !self.bodies.is_empty()),
         ];
         let wanted = Self::fields(&self.on);
         for (name, present) in given {
-            let optional = matches!(name, "scale" | "grip_length_m" | "arm_at");
+            let optional = matches!(name, "scale" | "bodies" | "grip_length_m" | "arm_at");
             if wanted.contains(&name) && !present && !optional {
                 return Some(format!(
                     "fit.{name} is missing: an item on `{}` gives {}",
@@ -240,8 +308,20 @@ impl Fit {
         {
             return Some(why);
         }
-        let (low, high) = SCALE_RANGE;
-        self.scale
-            .and_then(|v| range_problem("scale", v, low, high, "a scale"))
+        if !self.covers.is_empty() {
+            return Some(
+                "fit.covers belongs to one body: give it in fit.bodies, by the body's id"
+                    .to_string(),
+            );
+        }
+        for (body, own) in &self.bodies {
+            let scale = own.scale.and_then(|v| scale_problem("scale", v));
+            let clear = (own.clear_m)
+                .and_then(|v| range_problem("clear_m", v, 0.0, CLEAR_MAX_M, "a gap in metres"));
+            if let Some(why) = scale.or(clear) {
+                return Some(format!("on {body}: {why}"));
+            }
+        }
+        self.scale.and_then(|v| scale_problem("scale", v))
     }
 }

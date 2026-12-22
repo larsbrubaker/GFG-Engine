@@ -29,7 +29,9 @@
 #     (searched in SEARCH_STEP steps) that lets it sit lowest clear of the head and neck both
 #     ways: every vertex of their skin `clear_m` or more outside its surface, and every vertex of
 #     it `clear_m` or more outside their skin's surface (body_dims' `surface`), lowered in
-#     DROP_STEP steps.
+#     DROP_STEP steps. A fit may scale it apart along the body's axes (across, forward, up), and
+#     name the regions of the body it covers (`covers`), which the game hides under it and which
+#     it is not held clear of.
 #   - Forearm: its face toward the figure's left square to the left forearm, its top toward the
 #     elbow, its centre (or `arm_at`) over the forearm at `along` from the elbow, then lifted
 #     along `out` until it clears the body both ways: each of its vertices stands `clear_m`
@@ -329,14 +331,16 @@ def _bvh(obj):
 def place_head(obj, fit, measured, item):
     """The head piece placed on the skull (the header); returns what it measured."""
     up, front = _square(fit["up"], fit["front"])
-    scale = float(fit.get("scale", 1.0))
+    scale = fit.get("scale", 1.0)
+    scale = tuple(scale) if isinstance(scale, (list, tuple)) else (float(scale),) * 3
+    covers = fit.get("covers", ())
     turn = _turn((front.cross(up), front, up),
                  (Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0))))
-    _transform(obj, Matrix.Scale(scale, 4) @ turn)
+    _transform(obj, Matrix.Diagonal((*scale, 1.0)) @ turn)
     clear = float(fit["clear_m"])
     centre, _ = measured.head(measured.brow())
-    skin = [Vector(p) for p in measured.owned(["head", "neck_01"])]
-    points, triangles = measured.surface(["head", "neck_01"])
+    skin = [Vector(p) for p in measured.owned(["head", "neck_01"], covers)]
+    points, triangles = measured.surface(["head", "neck_01"], covers)
     surface = BVHTree.FromPolygons([Vector(p) for p in points], triangles)
     tree = _bvh(obj)
     verts = _coords(obj)
@@ -358,8 +362,8 @@ def place_head(obj, fit, measured, item):
             best = (y, z)
     y, z = best
     _transform(obj, Matrix.Translation((centre[0], y, z)))
-    return {"scale": scale, "forward_m": y - centre[1], "crown_clear_m": z + max(
-        v.z for v in verts) - top}
+    return {"scale across": scale[0], "scale forward": scale[1], "scale up": scale[2],
+            "forward_m": y - centre[1], "crown_clear_m": z + max(v.z for v in verts) - top}
 
 
 def place_forearm(obj, fit, measured, item):

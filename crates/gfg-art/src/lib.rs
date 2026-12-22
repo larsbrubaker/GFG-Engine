@@ -5,7 +5,7 @@
 //! Its jobs, each writing a file whose bytes and sha256 it prints, the numbers a game's asset
 //! entry records:
 //!
-//! - `image`: POST a prompt to the OpenAI Images API (`openai.rs`), decode the base64 PNG it
+//! - `image`: POST a prompt, and any reference pictures, to the OpenAI Images API (`openai.rs`), decode the base64 PNG it
 //!   returns, write it, and write `<out>.origin.json` beside it (`origin.rs`, a file format with
 //!   its own `format` number) saying it was generated, by which model, from which prompt, on
 //!   which background, under the licence id `LicenseRef-Ours-Generated`.
@@ -25,10 +25,11 @@
 //!   `bake_record.rs`) into the small textured game mesh, its maps re-encoded as JPEG each with
 //!   its own settings (`glb_jpeg.rs`), under a byte budget, with an origin record carrying
 //!   Meshy's provenance, and with `--body` places it on that body as its recipe's `fit` says
-//!   (`meshy_fit.rs`); and `check` renders the two side by side (`meshy_bake.rs`).
+//!   (`meshy_fit.rs`); and `check` renders the two side by side (`meshy_bake.rs`). A recipe for a
+//!   whole figure is baked as a rigged game body instead (`meshy_character.rs`).
 //!
 //! The Blender scripts those bakes run live in this crate's `blender/` folder (`SCRIPTS_DIR`):
-//! `bake_meshy.py` and the modules it imports, and `check_meshy.py` with `check_gear.py`. A
+//! `bake_meshy.py` and `bake_character.py` with the modules they import, and `check_meshy.py` with `check_gear.py`. A
 //! game's own scripts import the same helper modules (`bake_common` and the rest): the runner
 //! puts this folder on Blender's module path (`blender.rs`), and a bake record names a file here
 //! as `gfg-engine:crates/gfg-art/blender/<name>.py` (`bake_record.rs`, `ENGINE_PREFIX`), the
@@ -64,12 +65,14 @@ pub mod key;
 pub mod meshy;
 pub mod meshy_api;
 pub mod meshy_bake;
+pub mod meshy_character;
 mod meshy_cli;
 pub mod meshy_concept;
 pub mod meshy_fit;
 pub mod meshy_recipe;
 pub mod meshy_retexture;
 pub mod meshy_shape_kept;
+pub mod meshy_stand;
 pub mod openai;
 pub mod origin;
 pub mod reduce;

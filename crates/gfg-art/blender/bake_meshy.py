@@ -25,6 +25,9 @@
 # turned and moved onto the body after it (`meshy_fit.py`), so it is written in the body's model
 # space at rest as a hand-made piece is (GEAR_BAKING.md).
 #
+# With `--stand <json>` (the recipe's `stand`), the item is a prop: the baked mesh is stood on the
+# ground over the origin (`meshy_stand.py`).
+#
 # `check_meshy.py` renders the result beside its original with `imported` and `normalised` here.
 
 import json
@@ -41,6 +44,7 @@ import bake_common as bc  # noqa: E402
 import bake_detail as bd  # noqa: E402
 import body_dims  # noqa: E402
 import meshy_fit  # noqa: E402
+import meshy_stand  # noqa: E402
 
 # How far apart, as a share of the item's size, the reduced and original bounds may lie before
 # the two are judged not to be the same item in the same place.
@@ -233,6 +237,10 @@ def main():
             placed = meshy_fit.place(low, fit, measured, given["item"])
             for key, value in placed.items():
                 print(f"bake_meshy: placed: {key} {value:.4f}")
+        if "stand" in given:
+            stood = meshy_stand.stood(low, json.loads(given["stand"]), given["item"])
+            for key, value in stood.items():
+                print(f"bake_meshy: stood: {key} {value:.4f}")
         # The textures go out as PNG: `xrpg-art meshy bake` encodes each as JPEG with its map's
         # own quality and chroma subsampling, which Blender's writer cannot choose.
         select_only(low)

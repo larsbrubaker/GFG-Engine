@@ -76,6 +76,10 @@ pub struct MeshySettings {
     pub textures: crate::glb_jpeg::TextureEncoding,
     /// The most bytes a baked item's `.glb` may be: a bake over it is refused.
     pub budget_bytes: u64,
+    /// The same for a prop (a recipe with a `stand`), which stands larger on the screen than what
+    /// a hand holds and is one of tens and not of hundreds; absent, `budget_bytes`.
+    #[serde(default)]
+    pub prop_budget_bytes: Option<u64>,
 }
 
 impl MeshySettings {
@@ -106,6 +110,9 @@ impl MeshySettings {
         }
         if let Some(why) = self.textures.problem() {
             return Some(format!("meshy.textures.{why}"));
+        }
+        if self.prop_budget_bytes == Some(0) {
+            return Some("meshy.prop_budget_bytes must be above 0".to_string());
         }
         (self.budget_bytes == 0).then(|| "meshy.budget_bytes must be above 0".to_string())
     }

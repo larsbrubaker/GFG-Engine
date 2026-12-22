@@ -88,7 +88,8 @@ fn answer(stream: std::net::TcpStream, status: u16, body: &[u8]) -> Received {
     Received {
         request_line: request_line.trim_end().to_string(),
         headers,
-        body: String::from_utf8(bytes).expect("UTF-8 body"),
+        // A form's pictures are bytes: what is not text in them reads as the replacement mark.
+        body: String::from_utf8_lossy(&bytes).into_owned(),
     }
 }
 

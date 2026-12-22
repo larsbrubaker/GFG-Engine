@@ -4,13 +4,16 @@
 // the pictures, off by default since a concept is drawn exact; meshy_concept.rs checks the files),
 // and the model; what the item is in the game (its longest side in metres, the triangles and
 // texture side it is baked to, which way its front faces, an optional reduce tolerance, and where
-// it sits on a real body, `fit`, which `meshy_fit.rs` reads); an optional `retexture`, Meshy
+// it sits on a real body, `fit`, which `meshy_fit.rs` reads, or how it stands in the world as a
+// prop, `stand`, `meshy_stand.rs`); an optional `retexture`, Meshy
 // painting the generated model again from its own prompt (`meshy_retexture.rs`, which holds the
 // ask's and the record's types and rules); and what generation recorded (for
 // text, the preview and refine task ids and the sha256 of the prompts they were asked with; for a
 // concept, the task's route as its kind, its id and the sha256 of each picture and of the texture
 // prompt; for both, when the last task finished and the original's sha256 and bytes; and the
-// retexture's task, what it was asked with and the repainted model's sha256 and bytes).
+// retexture's task, what it was asked with and the repainted model's sha256 and bytes). A recipe
+// with a `character` block is a whole figure (`meshy_character.rs`): it is built from a concept,
+// stands on no body of the game's (`fit` is refused), and may be textured at 2048.
 // The recipe is committed; the original it records, `original.glb` beside it, is not (it is tens
 // of megabytes: the root .gitignore keeps it out), so its hash is how a bake on any machine knows
 // it has the right one.
@@ -31,8 +34,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::config::tolerance_problem;
+use crate::meshy_character::{character_texture_problem, Character};
 use crate::meshy_fit::Fit;
 use crate::meshy_retexture::{RetextureAsk, RetextureRecord};
+use crate::meshy_stand::Stand;
 use crate::origin::sha256_hex;
 use crate::{ArtError, Result};
 
@@ -77,8 +82,12 @@ pub struct MeshyRecipe {
     /// drawing is built as drawn. Only with `concept`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_enhancement: Option<bool>,
+    /// Whether Meshy paints a concept at its highest texture resolution; absent, not asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hd_texture: Option<bool>,
     /// What the refine (or a concept's task) was asked to paint: for text, absent paints from
-    /// the prompt; a concept needs one.
+    /// the prompt; an item's concept needs one, and a character's, drawn in full colour, may
+    /// paint from its pictures alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture_prompt: Option<String>,
     /// The Meshy model (`meshy-7.1`); absent, the settings' `meshy.ai_model`, which generation
@@ -107,10 +116,18 @@ pub struct MeshyRecipe {
     /// baked for no body.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit: Option<Fit>,
+    /// How the item stands in the world, for a prop (`meshy_stand.rs`); absent, the bake leaves
+    /// it centred on the origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stand: Option<Stand>,
     /// Meshy's retexture of the generated model, painting the same mesh again from its own
     /// prompt (`meshy_retexture.rs`); absent, the generation's paint is the item's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retexture: Option<RetextureAsk>,
+    /// Set for a whole figure, baked as a rigged game body (`meshy_character.rs`); absent, the
+    /// recipe is an item's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<Character>,
     /// What generation recorded, once a task was asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generation: Option<Generation>,
@@ -246,8 +263,15 @@ impl MeshyRecipe {
                 self.triangles
             ));
         }
-        if let Some(why) = self.texture_px.and_then(texture_px_problem) {
+        let side_problem = match self.character {
+            Some(_) => character_texture_problem,
+            None => texture_px_problem,
+        };
+        if let Some(why) = self.texture_px.and_then(side_problem) {
             return Some(format!("texture_px {why}"));
+        }
+        if let Some(why) = self.character_shape_problem() {
+            return Some(why);
         }
         if let Some(front) = self.front.as_deref() {
             if !FRONTS.contains(&front) {
@@ -262,6 +286,16 @@ impl MeshyRecipe {
         }
         if let Some(why) = self.fit.as_ref().and_then(Fit::problem) {
             return Some(why);
+        }
+        if let Some(why) = self.stand.as_ref().and_then(Stand::problem) {
+            return Some(why);
+        }
+        if self.stand.is_some() && (self.fit.is_some() || self.character.is_some()) {
+            return Some(
+                "`stand` makes the item a prop, and a `fit` or a `character` a thing worn or a \
+                 figure: keep one of them"
+                    .to_string(),
+            );
         }
         if let Some(why) = self
             .retexture
@@ -300,6 +334,27 @@ impl MeshyRecipe {
         })
     }
 
+    /// Why the `character` block and the rest of the recipe do not make one figure, if they
+    /// do not.
+    fn character_shape_problem(&self) -> Option<String> {
+        let character = self.character.as_ref()?;
+        if self.concept.is_none() {
+            return Some(
+                "a character is built from a `concept`, a figure drawn in the A pose its rig is \
+                 fitted to: a prompt alone gives no pose to fit"
+                    .to_string(),
+            );
+        }
+        if self.fit.is_some() {
+            return Some(
+                "`fit` places an item on a body, and a `character` is a body of its own: take \
+                 one of them out"
+                    .to_string(),
+            );
+        }
+        character.problem()
+    }
+
     /// Why what the recipe asks Meshy for is not one text or one concept generation, if it is
     /// not: the prompt or the concept (never both, never neither), and what goes with each.
     fn asked_shape_problem(&self) -> Option<String> {
@@ -318,16 +373,21 @@ impl MeshyRecipe {
                          most {PROMPT_MAX_CHARS} (Meshy's limit)"
                     ));
                 }
-                self.image_enhancement.is_some().then(|| {
-                    "image_enhancement is for a concept's pictures: a text recipe has none"
-                        .to_string()
+                if self.image_enhancement.is_some() {
+                    return Some(
+                        "image_enhancement is for a concept's pictures: a text recipe has none"
+                            .to_string(),
+                    );
+                }
+                self.hd_texture.is_some().then(|| {
+                    "hd_texture is for a concept's task: a text recipe has none".to_string()
                 })
             }
             (None, Some(concept)) => {
                 if let Some(why) = crate::meshy_concept::concept_list_problem(concept) {
                     return Some(why);
                 }
-                self.texture_prompt.is_none().then(|| {
+                (self.texture_prompt.is_none() && self.character.is_none()).then(|| {
                     "a concept needs a texture_prompt: its one task paints the item as it builds \
                      it, and the pictures alone leave the materials to guesswork"
                         .to_string()

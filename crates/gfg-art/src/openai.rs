@@ -1,5 +1,7 @@
 // The OpenAI API calls the bridge makes: `POST {endpoint}/images/generations`, whose reply holds
-// the image as base64 (`data[0].b64_json`), and `GET {endpoint}/models`, the ids the account
+// the image as base64 (`data[0].b64_json`), `POST {endpoint}/images/edits` in its place when the
+// request brings reference pictures (a figure to pose as, a portrait to match), sent as a
+// multipart form with the same fields, and `GET {endpoint}/models`, the ids the account
 // can use. The endpoint comes from `art/bridge.json` or `--endpoint` (config.rs), so tests run
 // against a fake server on 127.0.0.1. An endpoint must be `https://`, or plain `http://` only to
 // this machine (127.0.0.1, ::1, localhost), so the key never crosses a network in the clear. The
@@ -35,9 +37,46 @@ pub struct ImageRequest {
     pub quality: String,
     /// A transparent background (for HUD art and sprites) instead of an opaque one.
     pub transparent: bool,
+    /// The PNGs the image is drawn from, in the order the prompt speaks of them; none, it is
+    /// drawn from the prompt alone.
+    pub references: Vec<Vec<u8>>,
 }
 
+/// The most reference pictures one request may bring: the API's limit.
+pub const REFERENCES_MAX: usize = 16;
+
 impl ImageRequest {
+    /// The multipart form of the edits call, its parts divided by `boundary`: the fields of
+    /// `body` as text, then each reference picture.
+    pub fn form(&self, boundary: &str) -> Vec<u8> {
+        let mut form = Vec::new();
+        if let Value::Object(fields) = self.body() {
+            for (name, value) in fields {
+                let text = value.as_str().map_or(value.to_string(), str::to_string);
+                form.extend_from_slice(
+                    format!(
+                        "--{boundary}\r\nContent-Disposition: form-data; \
+                         name=\"{name}\"\r\n\r\n{text}\r\n"
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
+        for (k, picture) in self.references.iter().enumerate() {
+            form.extend_from_slice(
+                format!(
+                    "--{boundary}\r\nContent-Disposition: form-data; name=\"image[]\"; \
+                     filename=\"reference_{k}.png\"\r\nContent-Type: image/png\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            form.extend_from_slice(picture);
+            form.extend_from_slice(b"\r\n");
+        }
+        form.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+        form
+    }
+
     /// The JSON body of the generations call.
     pub fn body(&self) -> Value {
         json!({
@@ -168,11 +207,24 @@ pub fn api_error(what: &str, key: &str, status: u16, text: &str) -> ArtError {
 pub fn generate_image(endpoint: &str, key: &str, request: &ImageRequest) -> Result<Vec<u8>> {
     let what = "image generation";
     check_endpoint(endpoint)?;
-    let reply = agent()
-        .post(url(endpoint, "images/generations"))
-        .header("Authorization", format!("Bearer {key}"))
-        .header("Content-Type", "application/json")
-        .send(request.body().to_string());
+    let reply = if request.references.is_empty() {
+        agent()
+            .post(url(endpoint, "images/generations"))
+            .header("Authorization", format!("Bearer {key}"))
+            .header("Content-Type", "application/json")
+            .send(request.body().to_string())
+    } else {
+        // The form's own hash divides its parts, so no picture can hold the divider.
+        let boundary = crate::origin::sha256_hex(&request.form(""));
+        agent()
+            .post(url(endpoint, "images/edits"))
+            .header("Authorization", format!("Bearer {key}"))
+            .header(
+                "Content-Type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .send(&request.form(&boundary)[..])
+    };
     let (status, text) = read_reply(what, key, reply)?;
     if !(200..300).contains(&status) {
         return Err(api_error(what, key, status, &text));

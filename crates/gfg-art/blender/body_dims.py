@@ -40,6 +40,10 @@
 # on every side (within ENCLOSE of it in each sixth of the turn), found on a coarse grid and
 # refined.
 #
+# A piece that hides regions of the body (a helm over a hood) is measured against what is left:
+# `owned` and `surface` leave out the regions named in `covers`, by the names the body's mesh
+# carries (`extras.regions`, character_glb.py), in id order.
+#
 # `surface(bones)` gives the skin's own triangles at rest (those whose three corners the bones
 # carry most), so a placed piece's vertices are measured against the skin between its vertices
 # too (meshy_fit.py).
@@ -293,15 +297,32 @@ class Measures:
             skin.append((_dot(d, x), _dot(d, y), _dot(d, along)))
         return centre, x, y, along, radius, skin
 
-    def owned(self, bones):
+    def region_ids(self, covers):
+        """The ids of the regions named `covers`, from the names the body's mesh carries."""
+        if not covers:
+            return set()
+        named = self._glb.json["meshes"][0].get("extras", {}).get("regions", [])
+        for name in covers:
+            if name not in named:
+                raise ValueError(f"the body's mesh names no region {name!r} to cover (its "
+                                 f"regions: {', '.join(named) or 'none'})")
+        return {named.index(name) for name in covers}
+
+    def owned(self, bones, covers=()):
+        """The skin's vertices `bones` carry most; with `covers`, only those of its triangles
+        outside those regions."""
+        if covers:
+            points, triangles = self.surface(bones, covers)
+            return [points[i] for i in sorted({i for t in triangles for i in t})]
         wanted = set(bones)
         return [p for p, b in self.vertices if b in wanted]
 
-    def surface(self, bones):
+    def surface(self, bones, covers=()):
         """The skin's triangles whose three corners `bones` carry most, at rest in model space, as
         (points, triangles of indices into them): the skin itself, so a piece's vertices can be
-        measured against the surface and not only against its vertices."""
-        wanted = set(bones)
+        measured against the surface and not only against its vertices. The triangles of the
+        regions `covers` names, which the piece hides, are left out."""
+        wanted, hidden = set(bones), self.region_ids(covers)
         materials = self._glb.json.get("materials", [])
         points, triangles = [], []
         for prim in self._glb.json["meshes"][0]["primitives"]:
@@ -317,6 +338,9 @@ class Measures:
                 best = max(range(4), key=lambda k: (w[k], -k))
                 points.append(_game(p))
                 owned.append(self.bones[j[best]] in wanted)
+            if hidden:
+                for at, region in enumerate(self._glb.accessor(attrs["_REGION"])):
+                    owned[at] = owned[at] and int(region[0]) not in hidden
             index = [i[0] for i in self._glb.accessor(prim["indices"])]
             for k in range(0, len(index) - 2, 3):
                 a, b, c = index[k], index[k + 1], index[k + 2]

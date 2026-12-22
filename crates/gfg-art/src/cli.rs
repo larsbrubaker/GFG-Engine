@@ -19,7 +19,9 @@ use crate::config::{default_config_path, tolerance_problem, BridgeConfig};
 use crate::key::{env_file_to_read, find_root, resolve_key, KEY_VAR, MESHY_KEY_VAR};
 use crate::meshy_cli;
 use crate::openai::{self, ImageRequest};
-use crate::origin::{sha256_hex, sidecar_path, write_generated, FileReport, Provenance};
+use crate::origin::{
+    sha256_hex, sidecar_path, write_generated_from, FileReport, Provenance, ReferencePicture,
+};
 use crate::reduce::{reduce_glb, ReduceRequest};
 use crate::{ArtError, Result};
 
@@ -262,17 +264,23 @@ fn image(parsed: &mut Parsed, context: &Context, out: &mut dyn Write) -> Result<
     let quality = parsed.take("--quality");
     let model = parsed.take("--model");
     let transparent = parsed.switch("--transparent");
+    let mut named = Vec::new();
+    while let Some(path) = parsed.take("--reference") {
+        named.push(resolve(context, Path::new(&path)));
+    }
     parsed.finish("image")?;
     if !parsed.rest.is_empty() {
         return Err(ArtError::new("`image` takes nothing after `--`"));
     }
     let config = load_config(context, &common)?;
+    let (references, pictures) = reference_pictures(context, &named)?;
     let request = ImageRequest {
         model: model.unwrap_or(config.model),
         prompt,
         size: size.unwrap_or(config.size),
         quality: quality.unwrap_or(config.quality),
         transparent,
+        references: pictures,
     };
     let key = key(context, &common)?;
     let png = openai::generate_image(&config.endpoint, &key, &request)?;
@@ -283,9 +291,47 @@ fn image(parsed: &mut Parsed, context: &Context, out: &mut dyn Write) -> Result<
         quality: &request.quality,
         transparent: request.transparent,
     };
-    let report = write_generated(&out_path, &png, &asked)?;
+    let report = write_generated_from(&out_path, &png, &asked, references)?;
     say(out, &report.line())?;
     say(out, &format!("{}", sidecar_path(&out_path).display()))
+}
+
+/// The pictures at `named` as an image's sidecar names them (from the checkout's root when they
+/// are in it), and their bytes, refusing one that cannot be read or is not a PNG.
+fn reference_pictures(
+    context: &Context,
+    named: &[PathBuf],
+) -> Result<(Vec<ReferencePicture>, Vec<Vec<u8>>)> {
+    if named.len() > openai::REFERENCES_MAX {
+        return Err(ArtError::new(format!(
+            "{} --reference pictures: the API takes at most {}",
+            named.len(),
+            openai::REFERENCES_MAX
+        )));
+    }
+    let root = find_root(&context.cwd);
+    let mut records = Vec::new();
+    let mut pictures = Vec::new();
+    for path in named {
+        let bytes = std::fs::read(path).map_err(|e| {
+            ArtError::new(format!(
+                "could not read the --reference {}: {e}",
+                path.display()
+            ))
+        })?;
+        if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            return Err(ArtError::new(format!(
+                "the --reference {} is not a PNG",
+                path.display()
+            )));
+        }
+        records.push(ReferencePicture {
+            path: crate::bake_record::shown(path, root.as_deref()),
+            sha256: sha256_hex(&bytes),
+        });
+        pictures.push(bytes);
+    }
+    Ok((records, pictures))
 }
 
 fn models(parsed: &mut Parsed, context: &Context, out: &mut dyn Write) -> Result<()> {
