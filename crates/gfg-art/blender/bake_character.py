@@ -12,8 +12,8 @@
 # The sculpt must stand in the A pose of character_rig.py facing glTF's +Z, as Meshy delivers a
 # figure drawn from the front. The mesh is laid out on its texture by character_unwrap.py, the
 # head's share enlarged (`HEAD_SHARE`), since a face is what is looked at closest; the maps are
-# baked by character_passes.py. Metal is taken off where the sculpt is as rough as cloth
-# (`CLOTH_ROUGH`).
+# baked by character_passes.py. Its boots are fitted to the body's feet by character_sole.py.
+# Metal is taken off where the sculpt is as rough as cloth (`CLOTH_ROUGH`).
 
 import json
 import os
@@ -32,6 +32,7 @@ import character_glb  # noqa: E402
 import character_passes  # noqa: E402
 import character_regions  # noqa: E402
 import character_rig as rig  # noqa: E402
+import character_sole  # noqa: E402
 import character_unwrap  # noqa: E402
 from bake_meshy import args, bounds, imported  # noqa: E402
 
@@ -125,6 +126,10 @@ def main():
     if len(p) != count or np.abs(p - points).max() > 1e-4:
         raise ValueError("the bake moved the mesh it was weighted on")
     rp, rn, rt = rig.to_rest(p[vert], normal, tangent, joints[vert], weights[vert], body, maps)
+    rp, soles = character_sole.fitted(rp, joints[vert], weights[vert], body)
+    for foot, (heel, toe, lift, raised) in soles.items():
+        print(f"bake_character: {given['name']} boot {foot}: heel {heel:.3f} and toe {toe:.3f} of "
+              f"its length, sole raised up to {lift * 1000:.1f} mm at {raised} corners")
     named = json.loads(given.get("regions", "[]"))
     region = np.zeros(len(vert), np.int64)
     if named:
