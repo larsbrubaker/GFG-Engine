@@ -848,6 +848,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gfg-toy"
+version = "0.1.0"
+dependencies = [
+ "agg-gui",
+ "agg-gui-wgpu",
+ "bytemuck",
+ "gfg-scene",
+ "glam",
+ "naga",
+ "wgpu",
+]
+
+[[package]]
 name = "ghash"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

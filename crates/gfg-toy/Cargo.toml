@@ -1,0 +1,27 @@
+# gfg-toy: the toy-box look. A course of maple, lacquered blocks and brass under one warm sun, with
+# glass marbles that refract what is behind them, and chunky 3D lettering in the same materials.
+# Every material is computed in the shader (no textures to load), and nothing here needs more than
+# WebGL2 has, so it runs in a phone's browser.
+[package]
+name = "gfg-toy"
+description = "GFG's toy-box renderer: sun shadows, maple, lacquer, brass, refracting glass marbles, 3D lettering"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+agg-gui = { workspace = true }
+agg-gui-wgpu = { workspace = true }
+wgpu = { workspace = true }
+bytemuck = { workspace = true }
+glam = { workspace = true }
+gfg-scene = { workspace = true }
+
+[dev-dependencies]
+# Checks the shaders compile to WebGL2's GLSL ES 3.0, without a GPU.
+naga = { workspace = true, features = ["wgsl-in", "glsl-out"] }
+
+[lints]
+workspace = true
