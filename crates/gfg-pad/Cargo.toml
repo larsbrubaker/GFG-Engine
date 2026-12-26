@@ -1,0 +1,39 @@
+# gfg-pad: phones as controllers. The game on the big screen opens a room on the games' site and
+# shows its QR code; each phone that scans it takes a seat, and both ends pass each other short
+# messages through the site's relay. What the messages say is the game's own business.
+[package]
+name = "gfg-pad"
+description = "Phones as a game's controllers: rooms, seats, QR codes and the link through the site's relay"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# MIT: a QR encoder with no dependencies; the game draws the squares.
+qrcodegen = "1.8"
+# MIT OR Apache-2.0: the operating system's or the browser's own random numbers.
+getrandom = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# MIT OR Apache-2.0: WebSockets on a thread of our own, over TLS in pure Rust and ring, with
+# Mozilla's root certificates built in.
+tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "BinaryType",
+    "CloseEvent",
+    "Location",
+    "MessageEvent",
+    "Storage",
+    "WebSocket",
+    "Window",
+] }
+
+[lints]
+workspace = true

@@ -12,6 +12,7 @@ this repository as a git submodule; nothing here names a game.
 | `gfg-toy` | The toy-box look: shadowed wood, brass and lacquer, glass marbles that refract the scene, bevelled 3D letters cut from a font and the bouncy timings they move with, split screen, WebGL2-safe |
 | `gfg-anim` | Animation runtime: skeletons, clips, poses, skin matrices, faces, reaching and aiming, procedural many-legged gaits whose legs keep clear of each other |
 | `gfg-pathing` | Polygon pathing: MatterSlice's path finder and navigation meshes |
+| `gfg-pad` | Phones as controllers: rooms, seats, QR codes and the link through the games' site, in a browser or on a desktop |
 | `gfg-mcp` | The MCP server a developer's AI client uses to see, change and test a running game |
 | `gfg-art` | The developer's art tool (native only): concept images, Meshy models baked to game meshes in Blender, mesh reduction, check pictures, and the origin records that say how each file was made. Its Blender scripts (`blender/`) are carried unchanged from XRPG, comments and all, so the hashes recorded by bakes stay true; XRPG's mentions go at their next rebake. It reads keys only from `--env-file` |
 

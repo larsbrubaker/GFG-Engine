@@ -6,7 +6,7 @@
 # Members, each under crates/: deterministic math (gfg-math: exact facings), movement input and
 # the walker (gfg-drive), the lean 3D scene renderer (gfg-scene), the toy-box renderer (gfg-toy: shadows, wood, brass, glass marbles, 3D letters), the animation runtime (gfg-anim: skeletons, clips, poses, skin
 # matrices, faces, reaching and aiming), polygon pathing (gfg-pathing: MatterSlice's path finder
-# and navigation meshes), the MCP developer-tools server (gfg-mcp) and the art bridge (gfg-art,
+# and navigation meshes), phones as controllers (gfg-pad), the MCP developer-tools server (gfg-mcp) and the art bridge (gfg-art,
 # a native developer tool). Every member but the art bridge builds for wasm32-unknown-unknown:
 # the browser is a first-class platform for our games.
 #
@@ -29,6 +29,7 @@ members = [
     "crates/gfg-anim",
     "crates/gfg-pathing",
     "crates/gfg-mcp",
+    "crates/gfg-pad",
     "crates/gfg-combat",
     "crates/gfg-art",
 ]
@@ -78,6 +79,7 @@ gfg-toy = { path = "crates/gfg-toy" }
 gfg-anim = { path = "crates/gfg-anim" }
 gfg-pathing = { path = "crates/gfg-pathing" }
 gfg-mcp = { path = "crates/gfg-mcp" }
+gfg-pad = { path = "crates/gfg-pad" }
 gfg-art = { path = "crates/gfg-art" }
 
 [profile.dev]
