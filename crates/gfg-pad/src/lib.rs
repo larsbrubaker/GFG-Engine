@@ -75,6 +75,26 @@ impl Host {
         Host::of(site, &room, &key)
     }
 
+    /// Opens a room that lets others in (`let_others_in`): a room of its own in this tab, since
+    /// one that ever did stays open to them, and a big screen's (`open`) must never be lost.
+    pub fn open_to_all(site: &str) -> Option<Host> {
+        let room = keep::kept("gfg-open-room", room::is_code, room::code)?;
+        let key = keep::kept("gfg-open-room-key", room::is_key, room::key)?;
+        Host::of(site, &room, &key).map(Host::letting_in)
+    }
+
+    /// As `open_another`, for a room that lets others in.
+    pub fn open_another_to_all(site: &str) -> Option<Host> {
+        let room = keep::renew("gfg-open-room", room::code)?;
+        let key = keep::renew("gfg-open-room-key", room::key)?;
+        Host::of(site, &room, &key).map(Host::letting_in)
+    }
+
+    fn letting_in(mut self) -> Host {
+        self.let_others_in();
+        self
+    }
+
     fn of(site: &str, room: &str, key: &str) -> Option<Host> {
         Some(Host {
             link: Link::new(room::socket(site, room, "host", key)?),
