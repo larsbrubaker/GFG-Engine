@@ -116,6 +116,10 @@ fn draw_mesh(
     instances: &wgpu::Buffer,
     (from, to): (u32, u32),
 ) {
+    if mesh.count == 0 {
+        // Nothing in it, and an empty buffer cannot be bound: a place without any of something.
+        return;
+    }
     // Bound from the first instance on: WebGL2 has no first-instance in a draw.
     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
     pass.set_vertex_buffer(1, instances.slice(u64::from(from) * INSTANCE..));
