@@ -50,6 +50,38 @@ pub struct Ball {
     pub ground: (Vec3, Vec3),
 }
 
+/// Lamps one view can hold: the shader's array.
+pub const MOST_LAMPS: usize = 16;
+
+/// A small coloured light: it lights what is near it, casts no shadow and is not itself seen.
+#[derive(Clone, Copy, Debug)]
+pub struct Lamp {
+    pub at: Vec3,
+    /// How far its light gets, metres.
+    pub reach: f32,
+    /// Linear, and as bright as it likes.
+    pub color: Vec3,
+}
+
+/// A soft shine added over the picture, facing the eye: round a point, or along a line when its
+/// ends differ. It is seen through whatever stands before it, as glare is.
+#[derive(Clone, Copy, Debug)]
+pub struct Glow {
+    pub from: Vec3,
+    pub to: Vec3,
+    /// How far from the point or line it is gone.
+    pub size: f32,
+    pub color: Vec3,
+}
+
+/// What shines in a view (`ToyRenderer::set_lights`). Of more than `MOST_LAMPS` lamps the first
+/// are lit.
+#[derive(Clone, Debug, Default)]
+pub struct Lights {
+    pub lamps: Vec<Lamp>,
+    pub glows: Vec<Glow>,
+}
+
 /// Parts drawn over the picture with a camera of their own: lettering.
 #[derive(Clone, Debug)]
 pub struct Overlay {

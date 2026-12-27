@@ -4,6 +4,10 @@ struct Ball {
     color: vec4<f32>,   // rgb, glow
     ground: vec4<f32>,  // the plane under it: normal, height along it
 };
+struct Lamp {
+    at: vec4<f32>,      // place, reach
+    color: vec4<f32>,
+};
 struct U {
     view_proj: mat4x4<f32>,
     sun_proj: mat4x4<f32>,
@@ -14,8 +18,10 @@ struct U {
     sky: vec4<f32>,       // w: the sky map's span, metres
     back: vec4<f32>,      // w: the floor's height
     view: vec4<f32>,      // this view in the picture: x, y, w, h as shares of it
-    misc: vec4<f32>,      // time; where the fade to the background starts and ends (z)
+    misc: vec4<f32>,      // time; where the fade to the background starts and ends (z);
+                          // lamps in use
     balls: array<Ball, 8>,
+    lamps: array<Lamp, 16>,
 };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var sun_map: texture_depth_2d;
@@ -169,6 +175,20 @@ fn ball_light(p: vec3<f32>, n: vec3<f32>, skip: i32) -> Cast {
     return c;
 }
 
+// The coloured lamps' light here: gone at each one's reach, and a little of it round corners.
+fn lamp_light(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var i = 0; i < i32(u.misc.w); i++) {
+        let l = u.lamps[i];
+        let to = l.at.xyz - p;
+        let far = length(to);
+        let near = max(1.0 - far / l.at.w, 0.0);
+        let face = 0.18 + 0.82 * max(dot(n, to) / max(far, 0.001), 0.0);
+        sum += l.color.rgb * near * near * face;
+    }
+    return sum;
+}
+
 // ---- finish: exposure, a soft shoulder, sRGB ----
 fn finish(c: vec3<f32>) -> vec3<f32> {
     let x = max(c, vec3<f32>(0.0));
@@ -301,14 +321,16 @@ fn surface(v: VOut, wide: f32) -> Surface {
     let mirror = reflect(-to_eye, n);
     let edge = pow(1.0 - max(dot(n, to_eye), 0.0), 5.0);
     let shaded = 0.30 + 0.70 * clamp(dot(lit, vec3<f32>(0.4)), 0.0, 1.0);
+    var lamps = vec3<f32>(0.0);
+    if (u.sun_dir.w > 0.5) { lamps = lamp_light(v.world, n); }
     var c: vec3<f32>;
     if (s.metal > 0.5) {
         let f = s.base + (vec3<f32>(1.0) - s.base) * edge;
         let brushed = 0.03 * (noise(v.grain * vec3<f32>(6.0, 90.0, 90.0)) - 0.5);
         c = room(normalize(mirror + vec3<f32>(brushed)), s.rough) * f * (0.35 + 0.65 * open) * shaded * 1.18;
-        c += s.base * lit * u.sun.rgb * 0.22;
+        c += s.base * (lit * u.sun.rgb * 0.22 + lamps * 0.4);
     } else {
-        c = s.base * (lit * u.sun.rgb + sky);
+        c = s.base * (lit * u.sun.rgb + sky + lamps);
         let f = (0.045 + 0.70 * edge) * s.coat;
         c += room(mirror, s.rough) * f * open * shaded;
         // The sun's own glint on lacquer.
@@ -324,6 +346,43 @@ fn surface(v: VOut, wide: f32) -> Surface {
         c = mix(c, u.back.rgb * (0.55 + 0.55 * lit.g * open), far * 0.30 * step(v.color.a, 4.5));
     }
     return vec4<f32>(finish(c), 1.0);
+}
+
+// ---- glows: added light round a point or a line ----
+struct LOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) at: vec2<f32>,                             // from the line's middle, in sizes
+    @location(1) @interpolate(flat) halfway: f32,              // half the line, in sizes
+    @location(2) @interpolate(flat) color: vec3<f32>,
+};
+@vertex fn vs_glow(
+    @location(0) pos: vec3<f32>,
+    @location(4) a: vec4<f32>,   // w: the size
+    @location(5) b: vec4<f32>,
+    @location(8) color: vec4<f32>,
+) -> LOut {
+    let middle = (a.xyz + b.xyz) * 0.5;
+    let line = b.xyz - a.xyz;
+    let toward = normalize(u.eye.xyz - middle);
+    // Across the view, so that a line coming at the eye becomes a disc.
+    var side = line - toward * dot(line, toward);
+    let long = length(side);
+    if (long < 0.0001) {
+        side = cross(toward, vec3<f32>(0.31, 0.95, 0.05));
+    }
+    let x = normalize(side);
+    let y = cross(toward, x);
+    var o: LOut;
+    o.halfway = long * 0.5 / a.w;
+    o.at = vec2<f32>(pos.x * (o.halfway + 1.0), pos.y);
+    o.clip = u.view_proj * vec4<f32>(middle + (x * o.at.x + y * o.at.y) * a.w, 1.0);
+    o.color = color.rgb;
+    return o;
+}
+@fragment fn fs_glow(v: LOut) -> @location(0) vec4<f32> {
+    let off = length(vec2<f32>(max(abs(v.at.x) - v.halfway, 0.0), v.at.y));
+    let near = max(1.0 - off, 0.0);
+    return vec4<f32>(finish(v.color * near * near * near), 0.0);
 }
 
 // ---- the glass marbles, traced ----

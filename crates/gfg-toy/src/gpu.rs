@@ -6,7 +6,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 use crate::mesh::{Mesh, Vertex};
-use crate::scene::{Part, Toy, MOST_BALLS};
+use crate::scene::{Lamp, Lights, Part, Toy, MOST_BALLS, MOST_LAMPS};
 
 pub(crate) const SHADER: &str = include_str!("toy.wgsl");
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -39,6 +39,8 @@ pub(crate) struct Uniforms {
     pub(crate) view: [f32; 4],
     pub(crate) misc: [f32; 4],
     pub(crate) balls: [BallData; MOST_BALLS],
+    /// Place and reach, then colour.
+    pub(crate) lamps: [[[f32; 4]; 2]; MOST_LAMPS],
 }
 
 #[repr(C)]
@@ -85,6 +87,7 @@ pub(crate) struct Picture {
 pub(crate) struct Pipelines {
     pub(crate) solid: wgpu::RenderPipeline,
     pub(crate) glass: wgpu::RenderPipeline,
+    pub(crate) glow: wgpu::RenderPipeline,
     pub(crate) sun: wgpu::RenderPipeline,
     pub(crate) sky: wgpu::RenderPipeline,
 }
@@ -266,9 +269,18 @@ impl Gpu {
                 bind_group_layouts: groups,
                 immediate_size: 0,
             });
+            let added = |src_factor| wgpu::BlendComponent {
+                src_factor,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            };
+            let glow = vertex == "vs_glow";
             let targets = [Some(wgpu::ColorTargetState {
                 format,
-                blend: None,
+                blend: glow.then(|| wgpu::BlendState {
+                    color: added(wgpu::BlendFactor::One),
+                    alpha: added(wgpu::BlendFactor::Zero),
+                }),
                 write_mask: wgpu::ColorWrites::ALL,
             })];
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -292,8 +304,12 @@ impl Gpu {
                 },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: DEPTH,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    depth_write_enabled: Some(!glow),
+                    depth_compare: Some(if glow {
+                        wgpu::CompareFunction::Always
+                    } else {
+                        wgpu::CompareFunction::LessEqual
+                    }),
                     stencil: wgpu::StencilState::default(),
                     bias: if fragment.is_none() {
                         wgpu::DepthBiasState {
@@ -324,6 +340,7 @@ impl Gpu {
                 back,
             ),
             glass: pipeline("gfg_toy_glass", "vs_glass", Some("fs_glass"), &both, back),
+            glow: pipeline("gfg_toy_glow", "vs_glow", Some("fs_glow"), &both[..1], None),
             sun: pipeline("gfg_toy_sun", "vs_sun", None, &[Some(&plain_layout)], None),
             sky: pipeline("gfg_toy_sky", "vs_sky", None, &[Some(&plain_layout)], None),
         };
@@ -466,7 +483,13 @@ pub(crate) fn map_matrix(toward: Vec3, focus: Vec3, reach: f32, texels: u32) -> 
     proj * look
 }
 
-pub(crate) fn uniforms(toy: &Toy, place: [f32; 4], aspect: f32, encode: bool) -> Uniforms {
+pub(crate) fn uniforms(
+    toy: &Toy,
+    lights: &Lights,
+    place: [f32; 4],
+    aspect: f32,
+    encode: bool,
+) -> Uniforms {
     let sun = toy.sun_direction.normalize_or(Vec3::Z);
     let balls = toy.balls.len().min(MOST_BALLS);
     let mut data = [BallData::zeroed(); MOST_BALLS];
@@ -478,6 +501,12 @@ pub(crate) fn uniforms(toy: &Toy, place: [f32; 4], aspect: f32, encode: bool) ->
             ground: normal.extend(point.dot(normal)).to_array(),
         };
     }
+    let mut lamps = [[[0.0; 4]; 2]; MOST_LAMPS];
+    let place_and_color = |l: &Lamp| [l.at.extend(l.reach).into(), l.color.extend(0.0).into()];
+    for (d, l) in lamps.iter_mut().zip(&lights.lamps) {
+        *d = place_and_color(l);
+    }
+    let lit = lights.lamps.len().min(MOST_LAMPS);
     Uniforms {
         view_proj: toy.camera.view_proj(aspect).to_cols_array(),
         sun_proj: map_matrix(sun, toy.focus, toy.reach, SUN_MAP).to_cols_array(),
@@ -488,8 +517,9 @@ pub(crate) fn uniforms(toy: &Toy, place: [f32; 4], aspect: f32, encode: bool) ->
         sky: toy.sky.extend(2.0 * DEEP).to_array(),
         back: toy.background.extend(toy.floor).to_array(),
         view: place,
-        misc: [0.0, toy.fade.0, toy.fade.1, 0.0],
+        misc: [0.0, toy.fade.0, toy.fade.1, lit as f32],
         balls: data,
+        lamps,
     }
 }
 

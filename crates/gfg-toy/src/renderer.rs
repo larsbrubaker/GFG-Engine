@@ -9,11 +9,11 @@ use std::rc::Rc;
 use agg_gui::draw_ctx::DrawCtx;
 use agg_gui::geometry::Rect;
 use agg_gui_wgpu::{SsaaFramebuffer, WgpuCustomRender, WgpuCustomRenderCtx, WgpuGfxCtx};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec3, Vec4};
 
 use crate::gpu::{gather, uniforms, upload, Draw, Gpu, GpuMesh, Instance, INSTANCE};
 use crate::mesh::Mesh;
-use crate::scene::{MeshId, View, MOST_BALLS};
+use crate::scene::{Lights, MeshId, View, MOST_BALLS};
 
 /// Draws `View`s.
 #[derive(Default)]
@@ -21,6 +21,7 @@ pub struct ToyRenderer {
     /// By their numbers; one that was removed leaves its place for the next.
     meshes: Vec<Option<Mesh>>,
     views: Vec<View>,
+    lights: Vec<Lights>,
     gpu: Option<Gpu>,
 }
 
@@ -61,6 +62,12 @@ impl ToyRenderer {
     pub fn set_views(&mut self, views: Vec<View>) {
         self.views = views;
     }
+
+    /// The coloured lights of the next frames, one for each view in the same order; a view
+    /// without one has none.
+    pub fn set_lights(&mut self, lights: Vec<Lights>) {
+        self.lights = lights;
+    }
 }
 
 /// Queues `renderer` to draw over a widget `width` by `height` (its own units) from the widget's
@@ -97,6 +104,7 @@ struct Plan {
     parts: Vec<Draw>,
     floor: u32,
     balls: (u32, u32),
+    glows: (u32, u32),
     letters: Vec<Draw>,
     /// Pixels in the picture: x, y, wide, high.
     area: [f32; 4],
@@ -155,11 +163,13 @@ impl WgpuCustomRender for ToyRenderer {
         let encode = !ctx.surface_format.is_srgb();
         let mut all: Vec<Instance> = Vec::new();
         let mut plans = Vec::new();
-        for (view, slot) in self.views.iter().zip(&gpu.views) {
+        let dark = Lights::default();
+        for (i, (view, slot)) in self.views.iter().zip(&gpu.views).enumerate() {
+            let lights = self.lights.get(i).unwrap_or(&dark);
             let (toy, [x, y, wide, high]) = (&view.toy, view.place);
             let area = [x * w as f32, y * h as f32, wide * w as f32, high * h as f32];
             let aspect = area[2] / area[3].max(1.0);
-            let u = uniforms(toy, view.place, aspect, encode);
+            let u = uniforms(toy, lights, view.place, aspect, encode);
             ctx.queue
                 .write_buffer(&slot.uniforms[0], 0, bytemuck::bytes_of(&u));
             let parts = gather(&toy.parts, gpu.meshes.len(), &mut all);
@@ -185,6 +195,19 @@ impl WgpuCustomRender for ToyRenderer {
                 });
             }
             let balls = (from, all.len() as u32);
+            all.extend(lights.glows.iter().map(|g| {
+                let ends = Mat4::from_cols(
+                    g.from.extend(g.size),
+                    g.to.extend(0.0),
+                    Vec4::ZERO,
+                    Vec4::ZERO,
+                );
+                Instance {
+                    place: ends.to_cols_array(),
+                    tint: g.color.extend(0.0).to_array(),
+                }
+            }));
+            let glows = (balls.1, all.len() as u32);
             let letters = toy.overlay.as_ref().map_or_else(Vec::new, |o| {
                 let mut u = u;
                 u.view_proj = o.camera.view_proj(aspect).to_cols_array();
@@ -202,6 +225,7 @@ impl WgpuCustomRender for ToyRenderer {
                 parts,
                 floor,
                 balls,
+                glows,
                 letters,
                 area,
             });
@@ -315,6 +339,12 @@ impl WgpuCustomRender for ToyRenderer {
                     pass.set_bind_group(0, &slot.full[0], &[]);
                     pass.set_bind_group(1, &picture.behind_group, &[]);
                     draw_mesh(&mut pass, &gpu.ball, instances, plan.balls);
+                }
+                if plan.glows.0 < plan.glows.1 {
+                    aim(&mut pass, plan.area, (w, h), (0.1, 1.0));
+                    pass.set_pipeline(&gpu.pipelines.glow);
+                    pass.set_bind_group(0, &slot.full[0], &[]);
+                    draw_mesh(&mut pass, &gpu.floor, instances, plan.glows);
                 }
                 if !plan.letters.is_empty() {
                     aim(&mut pass, plan.area, (w, h), (0.0, 0.1));
