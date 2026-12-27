@@ -87,35 +87,9 @@ impl Host {
     /// (`State::Taken`).
     pub fn another(&self) -> Option<Host> {
         let names = if self.heirs { FRIENDS } else { BIG_SCREEN };
-        Host::renewed(&self.site, names)
-    }
-
-    fn renewed(site: &str, names: Names) -> Option<Host> {
         let room = keep::renew(names.0, room::code)?;
         let key = keep::renew(names.1, room::key)?;
-        Host::of(site, &room, &key, names)
-    }
-
-    // The four below are Marbles', until it has moved to gfg-net, which needs none of them.
-
-    /// Opens a new room, for when the one this tab had is somebody else's by now (`State::Taken`).
-    pub fn open_another(site: &str) -> Option<Host> {
-        Host::renewed(site, BIG_SCREEN)
-    }
-
-    /// As `open_to_friends`.
-    pub fn open_to_all(site: &str) -> Option<Host> {
-        Host::open_to_friends(site)
-    }
-
-    /// As `open_another`, for a room open to friends.
-    pub fn open_another_to_all(site: &str) -> Option<Host> {
-        Host::renewed(site, FRIENDS)
-    }
-
-    /// Lets whoever has a seat take the room over when this end is gone or falls silent.
-    pub fn let_others_in(&mut self) {
-        self.heirs = true;
+        Host::of(&self.site, &room, &key, names)
     }
 
     fn of(site: &str, room: &str, key: &str, names: Names) -> Option<Host> {
