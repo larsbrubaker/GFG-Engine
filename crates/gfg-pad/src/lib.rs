@@ -5,6 +5,10 @@
 //! (`Pad`). Each phone has a seat, 0 to 7, and keeps it when it locks, reloads or loses its signal
 //! for a while. Both ends are asked for news once a frame (`poll`) and never wait.
 //!
+//! A game that each player has a copy of need not end with the device that opened its room:
+//! `Host::let_others_in` lets any end in a seat take the room over when the game is gone
+//! (`Pad::claim`). The relay picks one, so there are never two.
+//!
 //! In between is the relay on the games' site, which passes messages on unread; `frame` is what
 //! it speaks, and the platform plan (Docs/PLATFORM.md in the GreatFriendsGames repository,
 //! section 5b) is where that is decided.
@@ -48,6 +52,11 @@ pub struct Host {
     site: String,
     room: String,
     here: [bool; SEATS],
+    /// Whether the relay has said that the room is this game's.
+    ours: bool,
+    /// Whether whoever has a seat may take it over (`let_others_in`), and whether the relay knows.
+    heirs: bool,
+    told: bool,
 }
 
 impl Host {
@@ -56,13 +65,36 @@ impl Host {
     pub fn open(site: &str) -> Option<Host> {
         let room = keep::kept("gfg-room", room::is_code, room::code)?;
         let key = keep::kept("gfg-room-key", room::is_key, room::key)?;
-        let link = Link::new(room::socket(site, &room, "host", &key)?);
+        Host::of(site, &room, &key)
+    }
+
+    /// Opens a new room, for when the one this tab had is somebody else's by now (`State::Taken`).
+    pub fn open_another(site: &str) -> Option<Host> {
+        let room = keep::renew("gfg-room", room::code)?;
+        let key = keep::renew("gfg-room-key", room::key)?;
+        Host::of(site, &room, &key)
+    }
+
+    fn of(site: &str, room: &str, key: &str) -> Option<Host> {
         Some(Host {
-            link,
+            link: Link::new(room::socket(site, room, "host", key)?),
             site: site.trim_end_matches('/').to_string(),
-            room,
+            room: room.to_string(),
             here: [false; SEATS],
+            ours: false,
+            heirs: false,
+            told: false,
         })
+    }
+
+    /// Lets whoever has a seat take the room over when this end is gone or falls silent.
+    pub fn let_others_in(&mut self) {
+        self.heirs = true;
+    }
+
+    /// Whether the room is this game's: open, and the relay has said so.
+    pub fn is_ours(&self) -> bool {
+        self.ours && self.state() == State::Open
     }
 
     pub fn room(&self) -> &str {
@@ -97,17 +129,22 @@ impl Host {
                     self.here[seat] = false;
                     news.push(Heard::Away(seat));
                 }
+                Some(FromPad::Yours) => self.ours = true,
                 Some(FromPad::Said(seat, body)) => news.push(Heard::Said(seat, body.to_vec())),
                 None => {}
             }
         }
         if lost {
+            (self.ours, self.told) = (false, false);
             // Nobody can be heard until the socket is back and says who is there.
             for (seat, here) in self.here.iter_mut().enumerate() {
                 if std::mem::take(here) {
                     news.push(Heard::Away(seat));
                 }
             }
+        }
+        if self.heirs && !self.told {
+            self.told = self.link.send(&frame::HEIRS);
         }
         news
     }
@@ -132,6 +169,9 @@ impl Host {
 /// A phone's end of a room.
 pub struct Pad {
     link: Link,
+    site: String,
+    room: String,
+    key: String,
     seat: Option<usize>,
     host: bool,
 }
@@ -147,6 +187,9 @@ impl Pad {
         let link = Link::new(room::socket(site, room, "pad", &key)?);
         Some(Pad {
             link,
+            site: site.to_string(),
+            room: room.to_string(),
+            key,
             seat: None,
             host: false,
         })
@@ -163,6 +206,15 @@ impl Pad {
     /// Whether the game can be heard: this phone is in the room, and so is it.
     pub fn is_heard(&self) -> bool {
         self.host && self.link.state() == State::Open
+    }
+
+    /// Asks for the room, its game being gone. The answer is the relay's: `Host::is_ours`, or
+    /// `State::Taken` if the game is there after all or somebody else was first. This end keeps
+    /// its seat until then, and is of no use after.
+    pub fn claim(&self) -> Option<Host> {
+        let mut host = Host::of(&self.site, &self.room, &self.key)?;
+        host.let_others_in();
+        Some(host)
     }
 
     /// Seconds the last question took to the relay and back.

@@ -3,7 +3,7 @@
 use crate::SEATS;
 
 /// The longest message each way, in bytes; the relay drops longer ones.
-pub const MOST_TO_HOST: usize = 16;
+pub const MOST_TO_HOST: usize = 64;
 pub const MOST_TO_PAD: usize = 64;
 
 /// What the relay tells the game.
@@ -12,6 +12,8 @@ pub enum FromPad<'a> {
     Said(usize, &'a [u8]),
     Here(usize),
     Away(usize),
+    /// The first frame: the room is this game's.
+    Yours,
 }
 
 /// What the relay tells a phone.
@@ -26,7 +28,13 @@ pub enum FromHost<'a> {
     Host(bool),
 }
 
+/// The game's frame that lets any phone's end take the room over once the game is gone.
+pub const HEIRS: [u8; 1] = [2];
+
 pub fn to_host(frame: &[u8]) -> Option<FromPad<'_>> {
+    if frame == [3] {
+        return Some(FromPad::Yours);
+    }
     let (&kind, rest) = frame.split_first()?;
     let (&seat, body) = rest.split_first()?;
     let seat = usize::from(seat);
@@ -72,6 +80,7 @@ mod tests {
         assert_eq!(to_host(&[0, 3, 9, 8]), Some(FromPad::Said(3, &[9, 8])));
         assert_eq!(to_host(&[1, 7]), Some(FromPad::Here(7)));
         assert_eq!(to_host(&[2, 0]), Some(FromPad::Away(0)));
+        assert_eq!(to_host(&[3]), Some(FromPad::Yours));
         assert_eq!(to_pad(&[0, 5]), Some(FromHost::Said(&[5])));
         assert_eq!(
             to_pad(&[1, 2, 1]),
