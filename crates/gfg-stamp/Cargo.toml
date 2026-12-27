@@ -1,0 +1,13 @@
+# gfg-stamp: for build scripts. A number made from a crate's sources, so that two devices can tell
+# whether they run the very same game.
+[package]
+name = "gfg-stamp"
+description = "A build script's number for the sources a game is made of"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

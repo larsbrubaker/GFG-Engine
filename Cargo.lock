@@ -897,6 +897,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gfg-net"
+version = "0.1.0"
+dependencies = [
+ "gfg-net",
+ "gfg-pad",
+ "gfg-stamp",
+ "tungstenite",
+ "web-time",
+]
+
+[[package]]
 name = "gfg-pad"
 version = "0.1.0"
 dependencies = [
@@ -955,6 +966,10 @@ dependencies = [
  "png",
  "serde_json",
 ]
+
+[[package]]
+name = "gfg-stamp"
+version = "0.1.0"
 
 [[package]]
 name = "gfg-toy"

@@ -6,7 +6,7 @@
 //! for a while. Both ends are asked for news once a frame (`poll`) and never wait.
 //!
 //! A game that each player has a copy of need not end with the device that opened its room:
-//! `Host::let_others_in` lets any end in a seat take the room over when the game is gone
+//! `Host::open_to_friends` lets any end in a seat take the room over when the game is gone
 //! (`Pad::claim`). The relay picks one, so there are never two.
 //!
 //! In between is the relay on the games' site, which passes messages on unread; `frame` is what
@@ -46,6 +46,11 @@ pub enum Heard {
     Said(usize, Vec<u8>),
 }
 
+/// Under what names a tab keeps a room and its key.
+type Names = (&'static str, &'static str);
+const BIG_SCREEN: Names = ("gfg-room", "gfg-room-key");
+const FRIENDS: Names = ("gfg-friends-room", "gfg-friends-room-key");
+
 /// The game's end of a room.
 pub struct Host {
     link: Link,
@@ -54,7 +59,7 @@ pub struct Host {
     here: [bool; SEATS],
     /// Whether the relay has said that the room is this game's.
     ours: bool,
-    /// Whether whoever has a seat may take it over (`let_others_in`), and whether the relay knows.
+    /// Whether whoever has a seat may take it over (`open_to_friends`), and whether the relay knows.
     heirs: bool,
     told: bool,
 }
@@ -63,33 +68,40 @@ impl Host {
     /// Opens a room on the site at `site` (`https://greatfriendsgames.com`): the one this browser
     /// tab had, or a new one. None if there are no random numbers or `site` is not a web address.
     pub fn open(site: &str) -> Option<Host> {
-        let room = keep::kept("gfg-room", room::is_code, room::code)?;
-        let key = keep::kept("gfg-room-key", room::is_key, room::key)?;
-        Host::of(site, &room, &key)
+        Host::kept(site, BIG_SCREEN)
     }
 
-    /// Opens a new room, for when the one this tab had is somebody else's by now (`State::Taken`).
-    pub fn open_another(site: &str) -> Option<Host> {
-        let room = keep::renew("gfg-room", room::code)?;
-        let key = keep::renew("gfg-room-key", room::key)?;
-        Host::of(site, &room, &key)
+    /// Opens a room whose seats may take it over when this end is gone or falls silent. It is never
+    /// one that `open` had, or ever will: a room once open to heirs stays so.
+    pub fn open_to_friends(site: &str) -> Option<Host> {
+        Host::kept(site, FRIENDS)
     }
 
-    fn of(site: &str, room: &str, key: &str) -> Option<Host> {
+    fn kept(site: &str, names: Names) -> Option<Host> {
+        let room = keep::kept(names.0, room::is_code, room::code)?;
+        let key = keep::kept(names.1, room::is_key, room::key)?;
+        Host::of(site, &room, &key, names)
+    }
+
+    /// Opens a new room of the same kind, for when the one this tab had is somebody else's by now
+    /// (`State::Taken`).
+    pub fn another(&self) -> Option<Host> {
+        let names = if self.heirs { FRIENDS } else { BIG_SCREEN };
+        let room = keep::renew(names.0, room::code)?;
+        let key = keep::renew(names.1, room::key)?;
+        Host::of(&self.site, &room, &key, names)
+    }
+
+    fn of(site: &str, room: &str, key: &str, names: Names) -> Option<Host> {
         Some(Host {
             link: Link::new(room::socket(site, room, "host", key)?),
             site: site.trim_end_matches('/').to_string(),
             room: room.to_string(),
             here: [false; SEATS],
             ours: false,
-            heirs: false,
+            heirs: names == FRIENDS,
             told: false,
         })
-    }
-
-    /// Lets whoever has a seat take the room over when this end is gone or falls silent.
-    pub fn let_others_in(&mut self) {
-        self.heirs = true;
     }
 
     /// Whether the room is this game's: open, and the relay has said so.
@@ -212,9 +224,7 @@ impl Pad {
     /// `State::Taken` if the game is there after all or somebody else was first. This end keeps
     /// its seat until then, and is of no use after.
     pub fn claim(&self) -> Option<Host> {
-        let mut host = Host::of(&self.site, &self.room, &self.key)?;
-        host.let_others_in();
-        Some(host)
+        Host::of(&self.site, &self.room, &self.key, FRIENDS)
     }
 
     /// Seconds the last question took to the relay and back.

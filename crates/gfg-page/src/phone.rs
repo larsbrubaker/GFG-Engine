@@ -1,4 +1,5 @@
-//! The phone the page is on: whether it is one, shaking it, and its motion sensor.
+//! The phone the page is on: whether it is one, shaking it, its motion sensor, and sending a link
+//! from it.
 
 use wasm_bindgen::prelude::*;
 use web_sys::Window;
@@ -60,4 +61,40 @@ pub fn ask_for_tilt() {
             agg_gui::tilt::request_enable();
         }
     });
+}
+
+/// Hands `page` to whatever this device sends things with, or puts it on the clipboard: true if it
+/// did that. `title` is the game's name and `text` goes with the link. Browsers allow both only
+/// inside a finished tap: call it from `on_tap`.
+pub fn send(window: &Window, title: &str, text: &str, page: &str) -> bool {
+    let navigator = window.navigator();
+    let get = |on: &JsValue, name: &str| js_sys::Reflect::get(on, &name.into()).ok();
+    let share = get(&navigator, "share").and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    if let (true, Some(share)) = (is_phone(window), share) {
+        let what = js_sys::Object::new();
+        for (name, text) in [("title", title), ("text", text), ("url", page)] {
+            let _ = js_sys::Reflect::set(&what, &name.into(), &text.into());
+        }
+        settled(share.call1(&navigator, &what).ok());
+        return false;
+    }
+    let board = get(&navigator, "clipboard").filter(|b| b.is_object());
+    let write = board.as_ref().and_then(|b| get(b, "writeText"));
+    let write = write.and_then(|f| f.dyn_into::<js_sys::Function>().ok());
+    match (board, write) {
+        (Some(board), Some(write)) => {
+            settled(write.call1(&board, &page.into()).ok());
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Lets a promise end as it will: someone who shares nothing after all is not an error.
+fn settled(promise: Option<JsValue>) {
+    if let Some(p) = promise.and_then(|p| p.dyn_into::<js_sys::Promise>().ok()) {
+        wasm_bindgen_futures::spawn_local(async move {
+            let _ = wasm_bindgen_futures::JsFuture::from(p).await;
+        });
+    }
 }
