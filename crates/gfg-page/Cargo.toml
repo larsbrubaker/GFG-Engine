@@ -1,0 +1,39 @@
+# gfg-page: what a game's web page asks of the browser itself and every game would write again:
+# sound made on the spot, a buzz in the hand, the motion sensor, whether this is a phone. In a
+# browser only; natively it is an empty library.
+[package]
+name = "gfg-page"
+description = "A game's web page: synthesised sound, buzzing, the motion sensor and telling a phone from a computer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+agg-gui = { workspace = true }
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioContextState",
+    "AudioDestinationNode",
+    "AudioNode",
+    "AudioParam",
+    "AudioScheduledSourceNode",
+    "BiquadFilterNode",
+    "BiquadFilterType",
+    "GainNode",
+    "MediaQueryList",
+    "Navigator",
+    "OscillatorNode",
+    "OscillatorType",
+    "Screen",
+    "Window",
+] }
+
+[lints]
+workspace = true

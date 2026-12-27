@@ -909,6 +909,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gfg-page"
+version = "0.1.0"
+dependencies = [
+ "agg-gui",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "gfg-pathing"
 version = "0.1.0"
 dependencies = [

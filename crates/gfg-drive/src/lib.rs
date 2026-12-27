@@ -11,6 +11,7 @@
 //! - `stick`: `FloatingStick`, a touch stick that appears where a thumb lands inside its zone
 //!   and follows the thumb past its rim; `StickSettings` and `Zone` say where and how big, as
 //!   fractions of the view, so one setting fits every screen.
+//! - `steer`: `Steering`, a phone's three ways to steer (tilt, swipe, stick) with a button.
 //! - `keys`: `HeldDirections`, the direction keys held down (WASD and arrows by the view).
 //! - `walker`: `WalkerSpec` (speed, turn rate, radius, from a game's data) and `Walker`.
 //! - `ticks`: `FixedTicks`, how many fixed ticks a frame's elapsed time holds, and how far into
@@ -18,12 +19,14 @@
 
 pub mod intent;
 pub mod keys;
+pub mod steer;
 pub mod stick;
 pub mod ticks;
 pub mod walker;
 
 pub use intent::{first_moving, MoveIntent};
 pub use keys::{Direction, HeldDirections};
+pub use steer::{Circle, Steer, Steering};
 pub use stick::{FloatingStick, StickPose, StickSettings, Zone};
 pub use ticks::FixedTicks;
 pub use walker::{Walker, WalkerSpec};
