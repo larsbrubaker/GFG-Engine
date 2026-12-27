@@ -27,8 +27,18 @@ struct U {
 @group(0) @binding(1) var sun_map: texture_depth_2d;
 @group(0) @binding(2) var sun_cmp: sampler_comparison;
 @group(0) @binding(3) var sky_map: texture_depth_2d;
+// `rock.rs`: smooth noise (a) and its slope (rgb, halves and quarters of what it is), round and
+// round every ROCK cells.
+@group(0) @binding(4) var rock_map: texture_3d<f32>;
+@group(0) @binding(5) var rock_s: sampler;
+const ROCK: f32 = 16.0;
 @group(1) @binding(0) var behind: texture_2d<f32>;
 @group(1) @binding(1) var smooth_s: sampler;
+// How many places a pixel asks the maps at: the sun's, and the sky's.
+override SUN_TAPS: i32 = 9;
+override SKY_TAPS: i32 = 10;
+// The golden angle, as a turn: each tap's direction from the last one's.
+const TURN: mat2x2<f32> = mat2x2<f32>(-0.7373688, 0.6754903, -0.6754903, -0.7373688);
 
 struct VIn {
     @location(0) pos: vec3<f32>,
@@ -48,6 +58,9 @@ struct VOut {
     @location(2) grain: vec3<f32>,
     @location(3) color: vec4<f32>,
     @location(4) glow: f32,
+    // On stone, the lamps' light and where it comes from (`lamps_here`).
+    @location(5) lamps: vec3<f32>,
+    @location(6) toward: vec3<f32>,
 };
 
 @vertex fn vs_main(v: VIn) -> VOut {
@@ -62,6 +75,13 @@ struct VOut {
     o.grain = v.grain;
     o.color = vec4<f32>(v.color.rgb * v.tint.rgb, v.color.a);
     o.glow = v.tint.a;
+    o.lamps = vec3<f32>(0.0);
+    o.toward = vec3<f32>(0.0);
+    if (v.color.a > 5.5 && u.sun_dir.w > 0.5) {
+        let here = lamps_here(w.xyz);
+        o.lamps = here.light;
+        o.toward = here.toward;
+    }
     return o;
 }
 @vertex fn vs_sun(v: VIn) -> @builtin(position) vec4<f32> {
@@ -122,28 +142,36 @@ fn sun_shadow(p: vec3<f32>, n: vec3<f32>, clip: vec2<f32>) -> f32 {
     let texel = 1.0 / vec2<f32>(textureDimensions(sun_map));
     let a = fract(52.9829189 * fract(dot(clip, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
     var lit = 0.0;
-    for (var i = 0; i < 9; i++) {
-        let r = sqrt((f32(i) + 0.5) / 9.0) * 2.6;
-        let t = f32(i) * 2.3999632 + a;
+    var toward = vec2<f32>(cos(a), sin(a));
+    for (var i = 0; i < SUN_TAPS; i++) {
+        let r = sqrt((f32(i) + 0.5) / f32(SUN_TAPS)) * 2.6;
         lit += textureSampleCompareLevel(
-            sun_map, sun_cmp, uv + vec2<f32>(cos(t), sin(t)) * r * texel, q.z - 0.0006);
+            sun_map, sun_cmp, uv + toward * r * texel, q.z - 0.0006);
+        toward = TURN * toward;
     }
     let edge = max(abs(q.x), abs(q.y));
-    return mix(lit / 9.0, 1.0, smoothstep(0.94, 1.0, edge));
+    return mix(lit / f32(SUN_TAPS), 1.0, smoothstep(0.94, 1.0, edge));
 }
 // How much of the sky things standing over or beside this point hide.
 fn sky_open(p: vec3<f32>, n: vec3<f32>, clip: vec2<f32>) -> f32 {
     let a = fract(52.9829189 * fract(dot(clip.yx, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
+    // The map is straight, so each tap's place in it is the first one's and a step.
+    let m = u.sky_proj;
+    let q = m * vec4<f32>(p + n * 0.10, 1.0);
+    let step_x = vec2<f32>(m[0].x, m[1].x);
+    let step_y = vec2<f32>(m[0].y, m[1].y);
     var shut = 0.0;
-    for (var i = 0; i < 10; i++) {
-        let r = sqrt((f32(i) + 0.5) / 10.0) * 0.62;
-        let t = f32(i) * 2.3999632 + a;
-        let at = p + n * 0.10 + vec3<f32>(cos(t) * r, sin(t) * r, 0.03 + r * 0.30);
-        let q = u.sky_proj * vec4<f32>(at, 1.0);
-        let uv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
-        shut += (1.0 - textureSampleCompareLevel(sky_map, sun_cmp, uv, q.z)) * (1.0 - 0.5 * r);
+    var toward = vec2<f32>(cos(a), sin(a));
+    for (var i = 0; i < SKY_TAPS; i++) {
+        let r = sqrt((f32(i) + 0.5) / f32(SKY_TAPS)) * 0.62;
+        let off = toward * r;
+        toward = TURN * toward;
+        let at = q.xy + vec2<f32>(dot(step_x, off), dot(step_y, off));
+        let uv = vec2<f32>(at.x * 0.5 + 0.5, 0.5 - at.y * 0.5);
+        let high = q.z + m[2].z * (0.03 + r * 0.30);
+        shut += (1.0 - textureSampleCompareLevel(sky_map, sun_cmp, uv, high)) * (1.0 - 0.5 * r);
     }
-    return 1.0 - 0.80 * shut / 10.0;
+    return 1.0 - 0.80 * shut / f32(SKY_TAPS);
 }
 struct Cast { sun: vec3<f32>, open: f32 };
 // What the marbles do to the light here: soft shade, colour thrown through the glass, contact.
@@ -189,6 +217,31 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return sum;
 }
 
+// The same added up for a place, whichever way it faces: how much light, and from where, longer the
+// more it is all from one side. A sheet of rock has its corners close together, so this is done at
+// those and only turned to the ridges in each pixel; the lamps in every pixel are a third of a
+// phone's frame.
+struct Here { light: vec3<f32>, toward: vec3<f32> };
+fn lamps_here(p: vec3<f32>) -> Here {
+    var h: Here;
+    h.light = vec3<f32>(0.0);
+    h.toward = vec3<f32>(0.0);
+    var all = 0.0;
+    for (var i = 0; i < i32(u.misc.w); i++) {
+        let l = u.lamps[i];
+        let to = l.at.xyz - p;
+        let far = length(to);
+        let near = max(1.0 - far / l.at.w, 0.0);
+        let light = l.color.rgb * near * near;
+        let much = dot(light, vec3<f32>(0.33));
+        h.light += light;
+        h.toward += to / max(far, 0.001) * much;
+        all += much;
+    }
+    h.toward /= max(all, 0.0001);
+    return h;
+}
+
 // ---- finish: exposure, a soft shoulder, sRGB ----
 fn finish(c: vec3<f32>) -> vec3<f32> {
     let x = max(c, vec3<f32>(0.0));
@@ -224,33 +277,39 @@ fn maple(g: vec3<f32>, base: vec3<f32>, seed: f32) -> vec3<f32> {
     return c * (0.95 + 0.10 * hash3(vec3<f32>(seed, 3.0, 7.0)));
 }
 
-// Split rock's ridges at a point, 0 to 1: slanted layers, each octave finer. Those smaller than a
-// pixel (`wide` metres) are left out, or they would crawl.
-fn crag(g: vec3<f32>, wide: f32) -> f32 {
+// Split rock at a point: which way its ridges rise there, and how high on them it is, 0 to 1.
+// Slanted layers, each octave finer; those smaller than a pixel (`wide` metres) are left out, or
+// they would crawl.
+fn crag(g: vec3<f32>, wide: f32) -> vec4<f32> {
     var q = vec3<f32>(g.x + g.y * 0.45, g.y * 1.5 - g.x * 0.25, g.z) * 1.7;
-    var sum = 0.0;
+    // How q changes with g, to carry each octave's slope back.
+    var x = vec3<f32>(1.7, -0.425, 0.0);
+    var y = vec3<f32>(0.765, 2.55, 0.0);
+    var z = 1.7;
+    var sum = vec4<f32>(0.0);
     var size = 0.5;
     var fine = 1.7;
     for (var i = 0; i < 4; i++) {
         let seen = 1.0 - smoothstep(0.25, 0.7, wide * fine);
-        let ridge = 1.0 - abs(noise(q) * 2.0 - 1.0);
-        sum += mix(0.45, ridge * ridge, seen) * size;
+        let here = textureSampleLevel(rock_map, rock_s, q / ROCK, 0.0);
+        let side = here.a * 2.0 - 1.0;
+        let ridge = 1.0 - abs(side);
+        let slope = (here.rgb - 128.0 / 255.0) * 4.0 * (-4.0 * ridge * sign(side)) * seen;
+        sum += vec4<f32>(dot(slope, x), dot(slope, y), slope.z * z, mix(0.45, ridge * ridge, seen)) * size;
         size *= 0.52;
         fine *= 2.3;
         q = vec3<f32>(q.x * 2.3 + q.y * 0.5, q.y * 2.3 - q.x * 0.5, q.z * 2.3) + 5.7;
+        x = vec3<f32>(x.x * 2.3 + x.y * 0.5, x.y * 2.3 - x.x * 0.5, 0.0);
+        y = vec3<f32>(y.x * 2.3 + y.y * 0.5, y.y * 2.3 - y.x * 0.5, 0.0);
+        z *= 2.3;
     }
     return sum;
 }
 // The normal of rock with those ridges on it, and how high on them this is.
 fn stone(g: vec3<f32>, n: vec3<f32>, wide: f32) -> vec4<f32> {
-    let e = max(0.012, wide);
     let here = crag(g, wide);
-    let slope = vec3<f32>(
-        crag(g + vec3<f32>(e, 0.0, 0.0), wide) - here,
-        crag(g + vec3<f32>(0.0, e, 0.0), wide) - here,
-        crag(g + vec3<f32>(0.0, 0.0, e), wide) - here) / e;
-    let along = slope - n * dot(slope, n);
-    return vec4<f32>(normalize(n - along * 0.16), here);
+    let along = here.xyz - n * dot(here.xyz, n);
+    return vec4<f32>(normalize(n - along * 0.16), here.w);
 }
 
 fn surface(v: VOut, wide: f32) -> Surface {
@@ -322,7 +381,11 @@ fn surface(v: VOut, wide: f32) -> Surface {
     let edge = pow(1.0 - max(dot(n, to_eye), 0.0), 5.0);
     let shaded = 0.30 + 0.70 * clamp(dot(lit, vec3<f32>(0.4)), 0.0, 1.0);
     var lamps = vec3<f32>(0.0);
-    if (u.sun_dir.w > 0.5) { lamps = lamp_light(v.world, n); }
+    if (v.color.a > 5.5) {
+        lamps = v.lamps * (0.18 + 0.82 * max(dot(n, v.toward), 0.0));
+    } else if (u.sun_dir.w > 0.5) {
+        lamps = lamp_light(v.world, n);
+    }
     var c: vec3<f32>;
     if (s.metal > 0.5) {
         let f = s.base + (vec3<f32>(1.0) - s.base) * edge;

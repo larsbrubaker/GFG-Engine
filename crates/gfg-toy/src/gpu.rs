@@ -6,14 +6,12 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 
 use crate::mesh::{Mesh, Vertex};
-use crate::scene::{Lamp, Lights, Part, Toy, MOST_BALLS, MOST_LAMPS};
+use crate::patches::{cut, Patch};
+use crate::scene::{Lamp, Lights, Part, Quality, Toy, MOST_BALLS, MOST_LAMPS};
 
 pub(crate) const SHADER: &str = include_str!("toy.wgsl");
 pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub(crate) const SAMPLES: u32 = 4;
-/// The shadow maps' sides, pixels: the sun's and the sky's.
-pub(crate) const SUN_MAP: u32 = 2048;
-pub(crate) const SKY_MAP: u32 = 1024;
 /// How far above and below the focus the maps reach, metres.
 pub(crate) const DEEP: f32 = 40.0;
 
@@ -56,6 +54,9 @@ pub(crate) struct GpuMesh {
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     pub(crate) count: u32,
+    pub(crate) patches: Vec<Patch>,
+    /// Its own number among all there have been, for a mesh whose place another has taken.
+    pub(crate) serial: u64,
 }
 
 /// A run of instances of one mesh in the instance buffer.
@@ -72,8 +73,24 @@ pub(crate) struct ViewGpu {
     pub(crate) plain: wgpu::BindGroup,
     /// For the picture and for its lettering: the uniforms and the maps.
     pub(crate) full: [wgpu::BindGroup; 2],
-    pub(crate) sun_map: wgpu::TextureView,
-    pub(crate) sky_map: wgpu::TextureView,
+    /// The sun's and the sky's.
+    pub(crate) maps: [Map; 2],
+    /// What stands in `Map::kept`, and how it was seen.
+    pub(crate) standing: Option<Standing>,
+}
+
+pub(crate) struct Map {
+    pub(crate) view: wgpu::TextureView,
+    /// The same with only what stays still.
+    pub(crate) kept: Option<wgpu::TextureView>,
+}
+
+/// Everything a map of what stays still depends on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Standing {
+    pub(crate) maps: [[f32; 16]; 2],
+    /// Each mesh's number, which upload of it, and its place.
+    pub(crate) parts: Vec<(usize, u64, [f32; 16])>,
 }
 
 pub(crate) struct Picture {
@@ -95,12 +112,18 @@ pub(crate) struct Pipelines {
 pub(crate) struct Gpu {
     pub(crate) generation: u64,
     pub(crate) format: wgpu::TextureFormat,
+    /// Its maps and taps are built in; its share of the pixels may change.
+    pub(crate) quality: Quality,
     pub(crate) pipelines: Pipelines,
     pub(crate) plain_layout: wgpu::BindGroupLayout,
     pub(crate) full_layout: wgpu::BindGroupLayout,
     pub(crate) behind_layout: wgpu::BindGroupLayout,
     pub(crate) compare: wgpu::Sampler,
     pub(crate) smooth: wgpu::Sampler,
+    /// For marbles nothing is seen through.
+    pub(crate) blank_group: wgpu::BindGroup,
+    pub(crate) rock: wgpu::TextureView,
+    pub(crate) round: wgpu::Sampler,
     pub(crate) meshes: Vec<Option<GpuMesh>>,
     /// The glass's own ball, and the floor.
     pub(crate) ball: GpuMesh,
@@ -109,6 +132,13 @@ pub(crate) struct Gpu {
     pub(crate) instances: Option<(wgpu::Buffer, u64)>,
     pub(crate) picture: Option<Picture>,
     pub(crate) out: Option<SsaaFramebuffer>,
+}
+
+/// Never the same twice.
+fn serial() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) -> GpuMesh {
@@ -123,7 +153,9 @@ pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) ->
             },
         )
     };
+    let (indices, patches) = cut(mesh);
     GpuMesh {
+        patches,
         vertices: fill(
             "gfg_toy_vertices",
             bytemuck::cast_slice(&mesh.vertices),
@@ -131,10 +163,11 @@ pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, mesh: &Mesh) ->
         ),
         indices: fill(
             "gfg_toy_indices",
-            bytemuck::cast_slice(&mesh.indices),
+            bytemuck::cast_slice(&indices),
             wgpu::BufferUsages::INDEX,
         ),
-        count: mesh.indices.len() as u32,
+        count: indices.len() as u32,
+        serial: serial(),
     }
 }
 
@@ -149,22 +182,70 @@ pub(crate) fn target(
     if samples == 1 {
         usage |= wgpu::TextureUsages::TEXTURE_BINDING;
     }
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some(label),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: samples,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage,
-            view_formats: &[],
-        })
+    texture(device, label, (width, height), format, samples, usage)
         .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    samples: u32,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: samples,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+/// A shadow map's own texture, which can be copied to another like it.
+fn map(device: &wgpu::Device, label: &str, side: u32) -> wgpu::TextureView {
+    let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    if can_copy(device) {
+        usage |= wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST;
+    }
+    texture(device, label, (side, side), DEPTH, 1, usage)
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// WebGL2 has no way to copy depths.
+fn can_copy(device: &wgpu::Device) -> bool {
+    device.adapter_info().backend != wgpu::Backend::Gl
+}
+
+/// What the marbles' shader reads of the picture behind them.
+fn seen_through(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    behind: &wgpu::TextureView,
+    smooth: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("gfg_toy_behind"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(behind),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(smooth),
+            },
+        ],
+    })
 }
 
 pub(crate) fn buffer_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
@@ -219,6 +300,7 @@ impl Gpu {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         generation: u64,
+        quality: Quality,
     ) -> Gpu {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gfg_toy"),
@@ -238,6 +320,15 @@ impl Gpu {
                 texture_entry(1, wgpu::TextureSampleType::Depth),
                 sampler_entry(2, wgpu::SamplerBindingType::Comparison),
                 texture_entry(3, wgpu::TextureSampleType::Depth),
+                wgpu::BindGroupLayoutEntry {
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    ..texture_entry(4, wgpu::TextureSampleType::Depth)
+                },
+                sampler_entry(5, wgpu::SamplerBindingType::Filtering),
             ],
         );
         let behind_layout = layout(
@@ -258,6 +349,10 @@ impl Gpu {
                 step_mode: wgpu::VertexStepMode::Instance,
                 attributes: &INSTANCE_ATTRS,
             },
+        ];
+        let taps = [
+            ("SUN_TAPS", f64::from(quality.taps.0)),
+            ("SKY_TAPS", f64::from(quality.taps.1)),
         ];
         let pipeline = |label: &str,
                         vertex: &str,
@@ -295,7 +390,10 @@ impl Gpu {
                 fragment: fragment.map(|entry| wgpu::FragmentState {
                     module: &shader,
                     entry_point: Some(entry),
-                    compilation_options: Default::default(),
+                    compilation_options: wgpu::PipelineCompilationOptions {
+                        constants: &taps,
+                        ..Default::default()
+                    },
                     targets: &targets,
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -344,12 +442,15 @@ impl Gpu {
             sun: pipeline("gfg_toy_sun", "vs_sun", None, &[Some(&plain_layout)], None),
             sky: pipeline("gfg_toy_sky", "vs_sky", None, &[Some(&plain_layout)], None),
         };
-        let sampler = |label, compare| {
+        let sampler = |label, compare, address| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some(label),
                 mag_filter: wgpu::FilterMode::Linear,
                 min_filter: wgpu::FilterMode::Linear,
                 compare,
+                address_mode_u: address,
+                address_mode_v: address,
+                address_mode_w: address,
                 ..Default::default()
             })
         };
@@ -360,12 +461,25 @@ impl Gpu {
             .map(|(x, y)| floor.vertex(Vec3::new(x, y, 0.0), Vec3::Z, Vec3::ZERO, look));
         let [a, b, c, d] = corners;
         floor.indices.extend([a, b, c, a, c, d]);
+        let (edge, round) = (wgpu::AddressMode::ClampToEdge, wgpu::AddressMode::Repeat);
+        let smooth = sampler("gfg_toy_smooth", None, edge);
+        // A new texture is black.
+        let blank = target(device, "gfg_toy_blank", (1, 1), format, 1);
+        let blank_group = seen_through(device, &behind_layout, &blank, &smooth);
         Gpu {
             generation,
             format,
+            quality,
             pipelines,
-            compare: sampler("gfg_toy_compare", Some(wgpu::CompareFunction::LessEqual)),
-            smooth: sampler("gfg_toy_smooth", None),
+            compare: sampler(
+                "gfg_toy_compare",
+                Some(wgpu::CompareFunction::LessEqual),
+                edge,
+            ),
+            smooth,
+            blank_group,
+            rock: crate::rock::picture(device, queue),
+            round: sampler("gfg_toy_round", None, round),
             plain_layout,
             full_layout,
             behind_layout,
@@ -388,8 +502,16 @@ impl Gpu {
                 mapped_at_creation: false,
             })
         });
-        let sun_map = target(device, "gfg_toy_sun_map", (SUN_MAP, SUN_MAP), DEPTH, 1);
-        let sky_map = target(device, "gfg_toy_sky_map", (SKY_MAP, SKY_MAP), DEPTH, 1);
+        let (sun, sky) = self.quality.maps;
+        let kept = self.quality.ground.is_some() && can_copy(device);
+        let map = |label, side| {
+            let one = || map(device, label, side);
+            Map {
+                view: one(),
+                kept: kept.then(one),
+            }
+        };
+        let maps = [map("gfg_toy_sun_map", sun), map("gfg_toy_sky_map", sky)];
         let plain = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("gfg_toy_plain"),
             layout: &self.plain_layout,
@@ -409,7 +531,7 @@ impl Gpu {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&sun_map),
+                        resource: wgpu::BindingResource::TextureView(&maps[0].view),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -417,7 +539,15 @@ impl Gpu {
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&sky_map),
+                        resource: wgpu::BindingResource::TextureView(&maps[1].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::TextureView(&self.rock),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::Sampler(&self.round),
                     },
                 ],
             })
@@ -426,8 +556,8 @@ impl Gpu {
             uniforms,
             plain,
             full,
-            sun_map,
-            sky_map,
+            maps,
+            standing: None,
         }
     }
 
@@ -436,20 +566,7 @@ impl Gpu {
             return;
         }
         let behind = target(device, "gfg_toy_behind", size, self.format, 1);
-        let behind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("gfg_toy_behind"),
-            layout: &self.behind_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&behind),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.smooth),
-                },
-            ],
-        });
+        let behind_group = seen_through(device, &self.behind_layout, &behind, &self.smooth);
         self.picture = Some(Picture {
             size,
             color: target(device, "gfg_toy_color", size, self.format, SAMPLES),
@@ -489,7 +606,10 @@ pub(crate) fn uniforms(
     place: [f32; 4],
     aspect: f32,
     encode: bool,
+    quality: Quality,
 ) -> Uniforms {
+    let maps = quality.maps;
+    let (focus, reach) = quality.ground.unwrap_or((toy.focus, toy.reach));
     let sun = toy.sun_direction.normalize_or(Vec3::Z);
     let balls = toy.balls.len().min(MOST_BALLS);
     let mut data = [BallData::zeroed(); MOST_BALLS];
@@ -509,8 +629,8 @@ pub(crate) fn uniforms(
     let lit = lights.lamps.len().min(MOST_LAMPS);
     Uniforms {
         view_proj: toy.camera.view_proj(aspect).to_cols_array(),
-        sun_proj: map_matrix(sun, toy.focus, toy.reach, SUN_MAP).to_cols_array(),
-        sky_proj: map_matrix(Vec3::Z, toy.focus, toy.reach, SKY_MAP).to_cols_array(),
+        sun_proj: map_matrix(sun, focus, reach, maps.0).to_cols_array(),
+        sky_proj: map_matrix(Vec3::Z, focus, reach, maps.1).to_cols_array(),
         eye: toy.camera.eye.extend(f32::from(encode)).to_array(),
         sun_dir: sun.extend(1.0).to_array(),
         sun: toy.sun.extend(balls as f32).to_array(),
@@ -524,8 +644,12 @@ pub(crate) fn uniforms(
 }
 
 /// The parts' instances and draws, runs of the same mesh together, after what `all` holds.
-pub(crate) fn gather(parts: &[Part], meshes: usize, all: &mut Vec<Instance>) -> Vec<Draw> {
-    let mut order: Vec<&Part> = parts.iter().filter(|p| p.mesh.0 < meshes).collect();
+pub(crate) fn gather<'a>(
+    parts: impl Iterator<Item = &'a Part>,
+    meshes: usize,
+    all: &mut Vec<Instance>,
+) -> Vec<Draw> {
+    let mut order: Vec<&Part> = parts.filter(|p| p.mesh.0 < meshes).collect();
     order.sort_by_key(|p| p.mesh.0);
     let mut draws: Vec<Draw> = Vec::new();
     for p in order {
@@ -562,6 +686,10 @@ mod tests {
         )
         .validate(&module)
         .expect("a valid shader");
+        let taps = naga::back::PipelineConstants::default();
+        let (module, info) =
+            naga::back::pipeline_constants::process_overrides(&module, &info, None, &taps)
+                .expect("the taps as numbers");
         for entry in &module.entry_points {
             let mut text = String::new();
             let options = glsl::Options {

@@ -2407,7 +2407,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "solidmesh-clipper"
-version = "0.8.14"
+version = "0.8.19"
 dependencies = [
  "clipper2-rust",
  "libm",
@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "solidmesh-math"
-version = "0.8.14"
+version = "0.8.19"
 dependencies = [
  "libm",
  "serde",
@@ -2425,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "solidmesh-mesh"
-version = "0.8.14"
+version = "0.8.19"
 dependencies = [
  "clipper2-rust",
  "libm",

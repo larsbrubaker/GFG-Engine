@@ -5,6 +5,49 @@
 use gfg_scene::Camera;
 use glam::{Mat4, Quat, Vec3};
 
+/// How much work a pixel is, and how many there are. A strong computer has it all; a phone, whose
+/// screen has as many pixels and whose GPU a tenth of the strength, needs less.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quality {
+    /// Pixels drawn for each across the screen, up to 1. Lettering agg-gui draws stays sharp.
+    pub share: f32,
+    /// The shadow maps' sides, pixels: the sun's and the sky's.
+    pub maps: (u32, u32),
+    /// Places each pixel asks those maps at.
+    pub taps: (u32, u32),
+    /// Marbles show what is behind them, which takes a second pass over the whole picture.
+    pub clear: bool,
+    /// The middle of everything there is, and how far from it that goes. With it the maps hold all
+    /// of that instead of what is near `Toy::focus`, so parts that stay still are drawn into them
+    /// once and kept: coarser shadows, for a fraction of the work. (WebGL2 cannot copy a map, so
+    /// there they are drawn each time.)
+    pub ground: Option<(Vec3, f32)>,
+}
+
+impl Quality {
+    pub const FULL: Quality = Quality {
+        share: 1.0,
+        maps: (2048, 1024),
+        taps: (9, 10),
+        clear: true,
+        ground: None,
+    };
+    /// For a phone, which should have a `ground` too.
+    pub const PHONE: Quality = Quality {
+        share: 1.0,
+        maps: (1536, 768),
+        taps: (5, 5),
+        clear: false,
+        ground: None,
+    };
+}
+
+impl Default for Quality {
+    fn default() -> Quality {
+        Quality::FULL
+    }
+}
+
 /// Marbles one view can hold: the shader's array.
 pub const MOST_BALLS: usize = 8;
 
@@ -21,6 +64,8 @@ pub struct Part {
     pub tint: Vec3,
     /// 0 lit as it is, 1 its own colour in the dark, more to shine.
     pub glow: f32,
+    /// It stands just here for as long as it is drawn at all (`Quality::ground`).
+    pub still: bool,
 }
 
 impl Part {
@@ -30,6 +75,15 @@ impl Part {
             place,
             tint: Vec3::ONE,
             glow: 0.0,
+            still: false,
+        }
+    }
+
+    /// One that never moves: most of a place's triangles are in such parts.
+    pub fn still(mesh: MeshId, place: Mat4) -> Part {
+        Part {
+            still: true,
+            ..Part::new(mesh, place)
         }
     }
 }

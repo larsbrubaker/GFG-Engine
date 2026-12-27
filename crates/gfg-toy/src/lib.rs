@@ -13,19 +13,25 @@
 //! - `letters`: text as bevelled solid letters, one mesh a letter.
 //! - `ease`: the bouncy timings lettering and buttons move with.
 //! - `scene`: what to draw: `Toy`, `Ball`, `Part`, `Overlay`, `View`, and coloured `Lights`.
+//! - `pace`: how many pixels this device draws in time, for `Quality::share`.
 //! - `renderer`: `ToyRenderer` and `paint_toys`, the steps above; `gpu`: what it keeps on the GPU;
-//!   `toy.wgsl`.
+//!   `patches`: only what is in view of a big mesh; `rock`: the noise stone is made of; `toy.wgsl`.
 
 pub mod ease;
 mod gpu;
 pub mod letters;
 pub mod mesh;
+pub mod pace;
+mod patches;
 pub mod renderer;
+mod rock;
 pub mod scene;
 
 pub use letters::{letters, Letter};
 pub use mesh::{Material, Mesh};
+pub use pace::Pace;
 pub use renderer::{paint_toys, ToyRenderer};
 pub use scene::{
-    upright, Ball, Glow, Lamp, Lights, MeshId, Overlay, Part, Toy, View, MOST_BALLS, MOST_LAMPS,
+    upright, Ball, Glow, Lamp, Lights, MeshId, Overlay, Part, Quality, Toy, View, MOST_BALLS,
+    MOST_LAMPS,
 };

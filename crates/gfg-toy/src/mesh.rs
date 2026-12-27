@@ -95,15 +95,16 @@ impl Mesh {
 
     /// A box `size` across with its edges rounded by `r`.
     pub fn rounded_box(&mut self, at: impl Into<At>, size: Vec3, r: f32, look: (Material, Vec3)) {
-        const STEPS: usize = 3;
         let at = at.into();
         let half = size / 2.0;
         let r = r.min(half.min_element() * 0.98).max(0.0005);
+        // Nobody sees the corners of an edge a few centimetres round.
+        let steps = if r > 0.06 { 3 } else { 2 };
         let core = half - Vec3::splat(r);
         // Each face is a grid: the round edge's steps, the flat, the round edge again.
-        let ring: Vec<(f32, f32)> = (0..=STEPS)
-            .map(|i| (-1.0, -1.0 + i as f32 / STEPS as f32))
-            .chain((0..=STEPS).map(|i| (1.0, i as f32 / STEPS as f32)))
+        let ring: Vec<(f32, f32)> = (0..=steps)
+            .map(|i| (-1.0, -1.0 + i as f32 / steps as f32))
+            .chain((0..=steps).map(|i| (1.0, i as f32 / steps as f32)))
             .collect();
         let n = ring.len() as u32;
         for axis in 0..3 {
@@ -258,9 +259,11 @@ impl Mesh {
 
     /// A ball.
     pub fn ball(&mut self, at: Vec3, r: f32, look: (Material, Vec3)) {
-        let half: Vec<Vec2> = (0..=16)
+        // As fine as `turned` goes round.
+        let steps = ((26.0 * r.sqrt()) as u32).clamp(8, 16);
+        let half: Vec<Vec2> = (0..=steps)
             .map(|i| {
-                let a = (i as f32 / 16.0 - 0.5) * std::f32::consts::PI;
+                let a = (i as f32 / steps as f32 - 0.5) * std::f32::consts::PI;
                 Vec2::new(a.cos().max(0.0) * r, a.sin() * r)
             })
             .collect();

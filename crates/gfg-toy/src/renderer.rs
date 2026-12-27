@@ -11,9 +11,12 @@ use agg_gui::geometry::Rect;
 use agg_gui_wgpu::{SsaaFramebuffer, WgpuCustomRender, WgpuCustomRenderCtx, WgpuGfxCtx};
 use glam::{Mat4, Vec3, Vec4};
 
-use crate::gpu::{gather, uniforms, upload, Draw, Gpu, GpuMesh, Instance, INSTANCE};
+use crate::gpu::{
+    gather, uniforms, upload, Draw, Gpu, GpuMesh, Instance, Picture, Standing, INSTANCE,
+};
 use crate::mesh::Mesh;
-use crate::scene::{Lights, MeshId, View, MOST_BALLS};
+use crate::patches::seen;
+use crate::scene::{Lights, MeshId, Quality, View, MOST_BALLS};
 
 /// Draws `View`s.
 #[derive(Default)]
@@ -22,6 +25,7 @@ pub struct ToyRenderer {
     meshes: Vec<Option<Mesh>>,
     views: Vec<View>,
     lights: Vec<Lights>,
+    quality: Quality,
     gpu: Option<Gpu>,
 }
 
@@ -56,6 +60,12 @@ impl ToyRenderer {
     /// Bytes of meshes kept, which is also what they take on the GPU.
     pub fn mesh_bytes(&self) -> usize {
         self.meshes.iter().flatten().map(Mesh::bytes).sum()
+    }
+
+    /// How well the next frames are drawn. Its share of the pixels may change at any time; the rest
+    /// builds everything on the GPU again.
+    pub fn set_quality(&mut self, quality: Quality) {
+        self.quality = quality;
     }
 
     /// What the next frame draws.
@@ -101,6 +111,12 @@ pub fn paint_toys(
 
 /// A view's draws: its parts, its floor, its marbles, its lettering.
 struct Plan {
+    /// The camera's, and the two maps'.
+    view: Mat4,
+    maps: [Mat4; 2],
+    /// The parts that never move, and what a map of those would show if maps are kept.
+    still: Vec<Draw>,
+    standing: Option<Standing>,
     parts: Vec<Draw>,
     floor: u32,
     balls: (u32, u32),
@@ -127,15 +143,54 @@ fn draw_mesh(
     pass.draw_indexed(0..mesh.count, 0, 0..to - from);
 }
 
+/// Draws parts as `view` sees them, leaving out what it can't of the big ones.
+fn draw_parts<'a>(
+    pass: &mut wgpu::RenderPass<'_>,
+    meshes: &[Option<GpuMesh>],
+    instances: &wgpu::Buffer,
+    all: &[Instance],
+    view: Mat4,
+    draws: impl IntoIterator<Item = &'a Draw>,
+) {
+    for d in draws {
+        let Some(mesh) = &meshes[d.mesh] else {
+            continue;
+        };
+        if mesh.patches.is_empty() {
+            draw_mesh(pass, mesh, instances, (d.from, d.to));
+            continue;
+        }
+        pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        for i in d.from..d.to {
+            pass.set_vertex_buffer(1, instances.slice(u64::from(i) * INSTANCE..));
+            let place = Mat4::from_cols_array(&all[i as usize].place);
+            for run in seen(&mesh.patches, view * place) {
+                pass.draw_indexed(run, 0, 0..1);
+            }
+        }
+    }
+}
+
 impl WgpuCustomRender for ToyRenderer {
     fn render(&mut self, mut ctx: WgpuCustomRenderCtx<'_>) {
         let r = ctx.screen_rect;
-        let (w, h) = (r.width.round() as u32, r.height.round() as u32);
+        let quality = self.quality;
+        let side = |of: f64| (of * f64::from(quality.share)).round() as u32;
+        let (w, h) = (side(r.width), side(r.height));
         if self.views.is_empty() || w == 0 || h == 0 {
             return;
         }
         let stale = self.gpu.as_ref().is_none_or(|g| {
-            g.generation != ctx.device_generation || g.format != ctx.surface_format
+            let built = Quality {
+                share: quality.share,
+                ground: quality.ground,
+                ..g.quality
+            };
+            g.generation != ctx.device_generation
+                || g.format != ctx.surface_format
+                || built != quality
+                || g.quality.ground.is_some() != quality.ground.is_some()
         });
         if stale {
             self.gpu = Some(Gpu::new(
@@ -143,6 +198,7 @@ impl WgpuCustomRender for ToyRenderer {
                 ctx.queue,
                 ctx.surface_format,
                 ctx.device_generation,
+                quality,
             ));
         }
         let Some(gpu) = self.gpu.as_mut() else {
@@ -173,10 +229,22 @@ impl WgpuCustomRender for ToyRenderer {
             let (toy, [x, y, wide, high]) = (&view.toy, view.place);
             let area = [x * w as f32, y * h as f32, wide * w as f32, high * h as f32];
             let aspect = area[2] / area[3].max(1.0);
-            let u = uniforms(toy, lights, view.place, aspect, encode);
+            let u = uniforms(toy, lights, view.place, aspect, encode, quality);
             ctx.queue
                 .write_buffer(&slot.uniforms[0], 0, bytemuck::bytes_of(&u));
-            let parts = gather(&toy.parts, gpu.meshes.len(), &mut all);
+            let meshes = gpu.meshes.len();
+            let still = gather(toy.parts.iter().filter(|p| p.still), meshes, &mut all);
+            let parts = gather(toy.parts.iter().filter(|p| !p.still), meshes, &mut all);
+            let standing = quality.ground.is_some().then(|| Standing {
+                maps: [u.sun_proj, u.sky_proj],
+                parts: (toy.parts.iter())
+                    .filter(|p| p.still)
+                    .filter_map(|p| {
+                        let mesh = gpu.meshes.get(p.mesh.0)?.as_ref()?;
+                        Some((p.mesh.0, mesh.serial, p.place.to_cols_array()))
+                    })
+                    .collect(),
+            });
             let floor = all.len() as u32;
             let under = Vec3::new(toy.focus.x, toy.focus.y, toy.floor);
             let wide =
@@ -223,9 +291,13 @@ impl WgpuCustomRender for ToyRenderer {
                 u.sun_dir = sun.extend(0.0).to_array();
                 ctx.queue
                     .write_buffer(&slot.uniforms[1], 0, bytemuck::bytes_of(&u));
-                gather(&o.parts, gpu.meshes.len(), &mut all)
+                gather(o.parts.iter(), gpu.meshes.len(), &mut all)
             });
             plans.push(Plan {
+                view: Mat4::from_cols_array(&u.view_proj),
+                maps: [u.sun_proj, u.sky_proj].map(|m| Mat4::from_cols_array(&m)),
+                still,
+                standing,
                 parts,
                 floor,
                 balls,
@@ -254,25 +326,37 @@ impl WgpuCustomRender for ToyRenderer {
         ctx.queue
             .write_buffer(instances, 0, bytemuck::cast_slice(&all));
 
-        for (plan, slot) in plans.iter().zip(&gpu.views) {
-            for (map, pipeline) in [
-                (&slot.sun_map, &gpu.pipelines.sun),
-                (&slot.sky_map, &gpu.pipelines.sky),
-            ] {
-                let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("gfg_toy_map"),
-                    color_attachments: &[],
-                    depth_stencil_attachment: Some(depth(map, true, true)),
-                    ..Default::default()
-                });
-                pass.set_pipeline(pipeline);
-                pass.set_bind_group(0, &slot.plain, &[]);
-                for d in &plan.parts {
-                    if let Some(mesh) = &gpu.meshes[d.mesh] {
-                        draw_mesh(&mut pass, mesh, instances, (d.from, d.to));
-                    }
+        for (plan, slot) in plans.iter().zip(&mut gpu.views) {
+            let pipelines = [&gpu.pipelines.sun, &gpu.pipelines.sky];
+            for ((map, pipeline), view) in slot.maps.iter().zip(pipelines).zip(plan.maps) {
+                let draw = |encoder: &mut wgpu::CommandEncoder, into, clear, parts: &[&[Draw]]| {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("gfg_toy_map"),
+                        color_attachments: &[],
+                        depth_stencil_attachment: Some(depth(into, clear, true)),
+                        ..Default::default()
+                    });
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, &slot.plain, &[]);
+                    let parts = parts.iter().copied().flatten();
+                    draw_parts(&mut pass, &gpu.meshes, instances, &all, view, parts);
+                };
+                let (Some(kept), Some(_)) = (&map.kept, &plan.standing) else {
+                    draw(ctx.encoder, &map.view, true, &[&plan.still, &plan.parts]);
+                    continue;
+                };
+                if slot.standing != plan.standing {
+                    draw(ctx.encoder, kept, true, &[&plan.still]);
                 }
+                let (from, to) = (kept.texture(), map.view.texture());
+                ctx.encoder.copy_texture_to_texture(
+                    from.as_image_copy(),
+                    to.as_image_copy(),
+                    from.size(),
+                );
+                draw(ctx.encoder, &map.view, false, &[&plan.parts]);
             }
+            slot.standing.clone_from(&plan.standing);
         }
         // Beyond the floor's far edge.
         let back = self.views[0].toy.background;
@@ -289,80 +373,111 @@ impl WgpuCustomRender for ToyRenderer {
             b: channel(back.z),
             a: 1.0,
         };
-        {
-            let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("gfg_toy_solid"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &picture.color,
-                    resolve_target: Some(&picture.behind),
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(beyond),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(depth(&picture.depth, true, true)),
-                ..Default::default()
-            });
+        // With clear marbles the picture is kept half way, for them to show; without, it never
+        // leaves the GPU's own tiles, which is what a phone's is quick at.
+        let whole = (0.1, 1.0);
+        let (half_way, behind) = if quality.clear {
+            (&picture.behind, &picture.behind_group)
+        } else {
+            (out.render_view(), &gpu.blank_group)
+        };
+        let first = Pass {
+            into: half_way,
+            clear: Some(beyond),
+            keep: quality.clear,
+        };
+        let mut pass = first.begin(&mut ctx, picture);
+        for (plan, slot) in plans.iter().zip(&gpu.views) {
+            aim(&mut pass, plan.area, (w, h), whole);
             pass.set_pipeline(&gpu.pipelines.solid);
-            for (plan, slot) in plans.iter().zip(&gpu.views) {
-                aim(&mut pass, plan.area, (w, h), (0.1, 1.0));
+            pass.set_bind_group(0, &slot.full[0], &[]);
+            // What moves hides the rock behind it, so it is first.
+            let parts = plan.parts.iter().chain(&plan.still);
+            draw_parts(&mut pass, &gpu.meshes, instances, &all, plan.view, parts);
+            draw_mesh(
+                &mut pass,
+                &gpu.floor,
+                instances,
+                (plan.floor, plan.floor + 1),
+            );
+        }
+        if quality.clear {
+            drop(pass);
+            let second = Pass {
+                into: out.render_view(),
+                clear: None,
+                keep: false,
+            };
+            pass = second.begin(&mut ctx, picture);
+        }
+        for (plan, slot) in plans.iter().zip(&gpu.views) {
+            if plan.balls.0 < plan.balls.1 {
+                aim(&mut pass, plan.area, (w, h), whole);
+                pass.set_pipeline(&gpu.pipelines.glass);
                 pass.set_bind_group(0, &slot.full[0], &[]);
-                for d in &plan.parts {
+                pass.set_bind_group(1, behind, &[]);
+                draw_mesh(&mut pass, &gpu.ball, instances, plan.balls);
+            }
+            if plan.glows.0 < plan.glows.1 {
+                aim(&mut pass, plan.area, (w, h), whole);
+                pass.set_pipeline(&gpu.pipelines.glow);
+                pass.set_bind_group(0, &slot.full[0], &[]);
+                draw_mesh(&mut pass, &gpu.floor, instances, plan.glows);
+            }
+            if !plan.letters.is_empty() {
+                aim(&mut pass, plan.area, (w, h), (0.0, 0.1));
+                pass.set_pipeline(&gpu.pipelines.solid);
+                pass.set_bind_group(0, &slot.full[1], &[]);
+                for d in &plan.letters {
                     if let Some(mesh) = &gpu.meshes[d.mesh] {
                         draw_mesh(&mut pass, mesh, instances, (d.from, d.to));
                     }
                 }
-                draw_mesh(
-                    &mut pass,
-                    &gpu.floor,
-                    instances,
-                    (plan.floor, plan.floor + 1),
-                );
             }
         }
-        {
-            let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("gfg_toy_glass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &picture.color,
-                    resolve_target: Some(out.render_view()),
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Discard,
-                    },
-                })],
-                depth_stencil_attachment: Some(depth(&picture.depth, false, false)),
-                ..Default::default()
-            });
-            for (plan, slot) in plans.iter().zip(&gpu.views) {
-                if plan.balls.0 < plan.balls.1 {
-                    aim(&mut pass, plan.area, (w, h), (0.1, 1.0));
-                    pass.set_pipeline(&gpu.pipelines.glass);
-                    pass.set_bind_group(0, &slot.full[0], &[]);
-                    pass.set_bind_group(1, &picture.behind_group, &[]);
-                    draw_mesh(&mut pass, &gpu.ball, instances, plan.balls);
-                }
-                if plan.glows.0 < plan.glows.1 {
-                    aim(&mut pass, plan.area, (w, h), (0.1, 1.0));
-                    pass.set_pipeline(&gpu.pipelines.glow);
-                    pass.set_bind_group(0, &slot.full[0], &[]);
-                    draw_mesh(&mut pass, &gpu.floor, instances, plan.glows);
-                }
-                if !plan.letters.is_empty() {
-                    aim(&mut pass, plan.area, (w, h), (0.0, 0.1));
-                    pass.set_pipeline(&gpu.pipelines.solid);
-                    pass.set_bind_group(0, &slot.full[1], &[]);
-                    for d in &plan.letters {
-                        if let Some(mesh) = &gpu.meshes[d.mesh] {
-                            draw_mesh(&mut pass, mesh, instances, (d.from, d.to));
-                        }
-                    }
-                }
-            }
-        }
+        drop(pass);
         out.blit_downsample_in(&mut ctx, 1);
+    }
+}
+
+/// A pass over the picture at its four samples a pixel.
+struct Pass<'a> {
+    /// Where the finished pixels go.
+    into: &'a wgpu::TextureView,
+    /// What to start from; None goes on from the pass before.
+    clear: Option<wgpu::Color>,
+    /// Whether another goes on from this one.
+    keep: bool,
+}
+
+impl Pass<'_> {
+    fn begin<'e>(
+        &self,
+        ctx: &'e mut WgpuCustomRenderCtx<'_>,
+        picture: &Picture,
+    ) -> wgpu::RenderPass<'e> {
+        ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(if self.clear.is_some() {
+                "gfg_toy_solid"
+            } else {
+                "gfg_toy_glass"
+            }),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &picture.color,
+                resolve_target: Some(self.into),
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: self.clear.map_or(wgpu::LoadOp::Load, wgpu::LoadOp::Clear),
+                    store: if self.keep {
+                        wgpu::StoreOp::Store
+                    } else {
+                        wgpu::StoreOp::Discard
+                    },
+                },
+            })],
+            depth_stencil_attachment: Some(depth(&picture.depth, self.clear.is_some(), self.keep)),
+            ..Default::default()
+        })
     }
 }
 
