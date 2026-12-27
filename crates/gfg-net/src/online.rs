@@ -59,8 +59,6 @@ struct Hosts<G: Game> {
     host: Host,
     hosting: Hosting<G>,
     colors: Colors,
-    /// Whether the room was this device's at some time: if it is not now, another has it.
-    had: bool,
 }
 
 /// A friend's end of it.
@@ -277,14 +275,12 @@ impl<G: Game> Hosts<G> {
             host,
             hosting,
             colors: Colors::new(own, G::PLACES),
-            had: false,
         }
     }
 
     /// Runs a frame of `ticks` ticks, with what the room had to say.
     fn advance(&mut self, game: &mut G, news: Vec<Heard>, ticks: u32, now: f64) -> G::Sound {
         let (host, hosting, colors) = (&mut self.host, &mut self.hosting, &mut self.colors);
-        self.had |= host.is_ours();
         let mut asked = Vec::new();
         // One answer each, however many greetings waited while this page was hidden.
         let mut greeted = [None; SEATS];
@@ -458,7 +454,7 @@ impl<G: Game> Online<G> {
                 if hosts.host.state() != State::Taken {
                     return news;
                 }
-                if hosts.had {
+                if hosts.host.was_ours() {
                     // This page was away, and the game went on without it.
                     self.step_back(game);
                 } else if let Some(host) = hosts.host.another() {

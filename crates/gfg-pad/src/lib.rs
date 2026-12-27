@@ -59,6 +59,8 @@ pub struct Host {
     here: [bool; SEATS],
     /// Whether the relay has said that the room is this game's.
     ours: bool,
+    /// Whether it ever has.
+    had: bool,
     /// Whether whoever has a seat may take it over (`open_to_friends`), and whether the relay knows.
     heirs: bool,
     told: bool,
@@ -99,6 +101,7 @@ impl Host {
             room: room.to_string(),
             here: [false; SEATS],
             ours: false,
+            had: false,
             heirs: names == FRIENDS,
             told: false,
         })
@@ -107,6 +110,12 @@ impl Host {
     /// Whether the room is this game's: open, and the relay has said so.
     pub fn is_ours(&self) -> bool {
         self.ours && self.state() == State::Open
+    }
+
+    /// Whether it ever was, though it may be somebody else's by now: a page that was hidden reads
+    /// both in one `poll`.
+    pub fn was_ours(&self) -> bool {
+        self.had
     }
 
     pub fn room(&self) -> &str {
@@ -141,7 +150,7 @@ impl Host {
                     self.here[seat] = false;
                     news.push(Heard::Away(seat));
                 }
-                Some(FromPad::Yours) => self.ours = true,
+                Some(FromPad::Yours) => (self.ours, self.had) = (true, true),
                 Some(FromPad::Said(seat, body)) => news.push(Heard::Said(seat, body.to_vec())),
                 None => {}
             }

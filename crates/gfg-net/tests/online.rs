@@ -191,6 +191,24 @@ fn a_link_opened_with_nobody_there_opens_the_room() {
     assert_ne!(host.game.role().online, friend.game.role().online);
 }
 
+/// The page was hidden before it had read that the room is its own, and back it reads at once that
+/// it was and that it no longer is.
+#[test]
+fn a_host_gone_before_the_relay_answers_comes_back_to_the_same_room() {
+    let site = slow_relay(0, Duration::from_millis(500));
+    let (mut host, room) = Screen::hosts(&site);
+    host.asleep = true;
+    let mut friend = Screen::joins(&site, &room);
+    until(&mut [&mut friend], "a room of their own", |s| {
+        s[0].online.is_host() && s[0].online.notice().is_none()
+    });
+    host.asleep = false;
+    until(&mut [&mut host, &mut friend], "both in it", |s| {
+        s[0].colors().len() == 2 && s[1].colors() == s[0].colors()
+    });
+    assert!(!host.online.is_host());
+}
+
 /// The relay's yes can come after the device has stopped waiting for it, and it takes its seat.
 #[test]
 fn an_answer_that_comes_too_late_strands_nobody() {
