@@ -66,6 +66,11 @@ impl From<Vec3> for At {
 }
 
 impl Mesh {
+    /// The memory it takes.
+    pub fn bytes(&self) -> usize {
+        std::mem::size_of_val(&self.vertices[..]) + std::mem::size_of_val(&self.indices[..])
+    }
+
     pub fn new() -> Mesh {
         Mesh::default()
     }

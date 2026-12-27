@@ -18,7 +18,8 @@ use crate::scene::{MeshId, View, MOST_BALLS};
 /// Draws `View`s.
 #[derive(Default)]
 pub struct ToyRenderer {
-    meshes: Vec<Mesh>,
+    /// By their numbers; one that was removed leaves its place for the next.
+    meshes: Vec<Option<Mesh>>,
     views: Vec<View>,
     gpu: Option<Gpu>,
 }
@@ -30,8 +31,30 @@ impl ToyRenderer {
 
     /// Takes a mesh to draw wherever a `Part` names the answer. Once each, not per frame.
     pub fn add(&mut self, mesh: Mesh) -> MeshId {
-        self.meshes.push(mesh);
-        MeshId(self.meshes.len() - 1)
+        let free = self.meshes.iter().position(Option::is_none);
+        let at = free.unwrap_or(self.meshes.len());
+        if at == self.meshes.len() {
+            self.meshes.push(None);
+        }
+        self.meshes[at] = Some(mesh);
+        MeshId(at)
+    }
+
+    /// Lets a mesh go, here and on the GPU: for a game whose places come and go. No `Part` may
+    /// name it afterwards; its number is the next mesh's.
+    pub fn remove(&mut self, mesh: MeshId) {
+        if let Some(own) = self.meshes.get_mut(mesh.0) {
+            *own = None;
+        }
+        let gpu = self.gpu.as_mut();
+        if let Some(own) = gpu.and_then(|g| g.meshes.get_mut(mesh.0)) {
+            *own = None;
+        }
+    }
+
+    /// Bytes of meshes kept, which is also what they take on the GPU.
+    pub fn mesh_bytes(&self) -> usize {
+        self.meshes.iter().flatten().map(Mesh::bytes).sum()
     }
 
     /// What the next frame draws.
@@ -113,8 +136,11 @@ impl WgpuCustomRender for ToyRenderer {
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        for mesh in &self.meshes[gpu.meshes.len()..] {
-            gpu.meshes.push(upload(ctx.device, ctx.queue, mesh));
+        gpu.meshes.resize_with(self.meshes.len(), || None);
+        for (own, mesh) in gpu.meshes.iter_mut().zip(&self.meshes) {
+            if let (None, Some(mesh)) = (&own, mesh) {
+                *own = Some(upload(ctx.device, ctx.queue, mesh));
+            }
         }
         while gpu.views.len() < self.views.len() {
             let view = gpu.view(ctx.device);
@@ -214,7 +240,9 @@ impl WgpuCustomRender for ToyRenderer {
                 pass.set_pipeline(pipeline);
                 pass.set_bind_group(0, &slot.plain, &[]);
                 for d in &plan.parts {
-                    draw_mesh(&mut pass, &gpu.meshes[d.mesh], instances, (d.from, d.to));
+                    if let Some(mesh) = &gpu.meshes[d.mesh] {
+                        draw_mesh(&mut pass, mesh, instances, (d.from, d.to));
+                    }
                 }
             }
         }
@@ -253,7 +281,9 @@ impl WgpuCustomRender for ToyRenderer {
                 aim(&mut pass, plan.area, (w, h), (0.1, 1.0));
                 pass.set_bind_group(0, &slot.full[0], &[]);
                 for d in &plan.parts {
-                    draw_mesh(&mut pass, &gpu.meshes[d.mesh], instances, (d.from, d.to));
+                    if let Some(mesh) = &gpu.meshes[d.mesh] {
+                        draw_mesh(&mut pass, mesh, instances, (d.from, d.to));
+                    }
                 }
                 draw_mesh(
                     &mut pass,
@@ -291,7 +321,9 @@ impl WgpuCustomRender for ToyRenderer {
                     pass.set_pipeline(&gpu.pipelines.solid);
                     pass.set_bind_group(0, &slot.full[1], &[]);
                     for d in &plan.letters {
-                        draw_mesh(&mut pass, &gpu.meshes[d.mesh], instances, (d.from, d.to));
+                        if let Some(mesh) = &gpu.meshes[d.mesh] {
+                            draw_mesh(&mut pass, mesh, instances, (d.from, d.to));
+                        }
                     }
                 }
             }
@@ -337,4 +369,23 @@ fn aim(
         ((y + high).round() as u32).min(h),
     );
     pass.set_scissor_rect(x0, y0, (x1 - x0).max(1), (y1 - y0).max(1));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::Material;
+
+    #[test]
+    fn a_removed_mesh_gives_its_memory_and_place_back() {
+        let ball = || Mesh::sphere((Material::Wood, Vec3::ONE));
+        let mut renderer = ToyRenderer::new();
+        let (first, second) = (renderer.add(ball()), renderer.add(ball()));
+        let both = renderer.mesh_bytes();
+        renderer.remove(first);
+        assert_eq!(renderer.mesh_bytes(), both / 2);
+        assert_eq!(renderer.add(ball()), first);
+        assert_ne!(first, second);
+        assert_eq!(renderer.mesh_bytes(), both);
+    }
 }

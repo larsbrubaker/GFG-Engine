@@ -98,7 +98,7 @@ pub(crate) struct Gpu {
     pub(crate) behind_layout: wgpu::BindGroupLayout,
     pub(crate) compare: wgpu::Sampler,
     pub(crate) smooth: wgpu::Sampler,
-    pub(crate) meshes: Vec<GpuMesh>,
+    pub(crate) meshes: Vec<Option<GpuMesh>>,
     /// The glass's own ball, and the floor.
     pub(crate) ball: GpuMesh,
     pub(crate) floor: GpuMesh,
