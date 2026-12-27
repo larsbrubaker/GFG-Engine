@@ -20,6 +20,9 @@ pub enum Material {
     Rope = 4,
     /// The plain floor under everything.
     Paper = 5,
+    /// Split rock of its colour, finer the nearer it is seen. `grain` is where in the rock it is,
+    /// in metres.
+    Stone = 6,
 }
 
 #[repr(C)]

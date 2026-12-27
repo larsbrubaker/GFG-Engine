@@ -935,6 +935,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gfg-stage"
+version = "0.1.0"
+dependencies = [
+ "agg-gui",
+ "agg-gui-wgpu",
+ "gfg-mcp",
+ "png",
+ "serde_json",
+]
+
+[[package]]
 name = "gfg-toy"
 version = "0.1.0"
 dependencies = [

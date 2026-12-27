@@ -204,6 +204,35 @@ fn maple(g: vec3<f32>, base: vec3<f32>, seed: f32) -> vec3<f32> {
     return c * (0.95 + 0.10 * hash3(vec3<f32>(seed, 3.0, 7.0)));
 }
 
+// Split rock's ridges at a point, 0 to 1: slanted layers, each octave finer. Those smaller than a
+// pixel (`wide` metres) are left out, or they would crawl.
+fn crag(g: vec3<f32>, wide: f32) -> f32 {
+    var q = vec3<f32>(g.x + g.y * 0.45, g.y * 1.5 - g.x * 0.25, g.z) * 1.7;
+    var sum = 0.0;
+    var size = 0.5;
+    var fine = 1.7;
+    for (var i = 0; i < 4; i++) {
+        let seen = 1.0 - smoothstep(0.25, 0.7, wide * fine);
+        let ridge = 1.0 - abs(noise(q) * 2.0 - 1.0);
+        sum += mix(0.45, ridge * ridge, seen) * size;
+        size *= 0.52;
+        fine *= 2.3;
+        q = vec3<f32>(q.x * 2.3 + q.y * 0.5, q.y * 2.3 - q.x * 0.5, q.z * 2.3) + 5.7;
+    }
+    return sum;
+}
+// The normal of rock with those ridges on it, and how high on them this is.
+fn stone(g: vec3<f32>, n: vec3<f32>, wide: f32) -> vec4<f32> {
+    let e = max(0.012, wide);
+    let here = crag(g, wide);
+    let slope = vec3<f32>(
+        crag(g + vec3<f32>(e, 0.0, 0.0), wide) - here,
+        crag(g + vec3<f32>(0.0, e, 0.0), wide) - here,
+        crag(g + vec3<f32>(0.0, 0.0, e), wide) - here) / e;
+    let along = slope - n * dot(slope, n);
+    return vec4<f32>(normalize(n - along * 0.16), here);
+}
+
 fn surface(v: VOut, wide: f32) -> Surface {
     var s: Surface;
     let kind = i32(v.color.a + 0.5);
@@ -238,7 +267,7 @@ fn surface(v: VOut, wide: f32) -> Surface {
         s.base *= 0.9 + 0.2 * noise(g * 160.0);
         s.rough = 0.95; s.metal = 0.0; s.coat = 0.0;
     } else {
-        // The floor: seamless paper.
+        // The floor: seamless paper. Stone too, until its ridges are put on it.
         s.base = v.color.rgb; s.rough = 1.0; s.metal = 0.0; s.coat = 0.0;
     }
     return s;
@@ -250,7 +279,12 @@ fn surface(v: VOut, wide: f32) -> Surface {
     var n = normalize(v.normal);
     let to_eye = normalize(u.eye.xyz - v.world);
     if (dot(n, to_eye) < 0.0 && v.color.a < 4.5) { n = -n; }
-    let s = surface(v, max(across.x, across.y));
+    var s = surface(v, max(across.x, across.y));
+    if (v.color.a > 5.5) {
+        let rock = stone(v.grain, n, max(across.x, across.y));
+        n = rock.xyz;
+        s.base *= 0.30 + 1.25 * rock.w;
+    }
     let sun = u.sun_dir.xyz;
     let face = max(dot(n, sun), 0.0);
     var lit = vec3<f32>(face);
