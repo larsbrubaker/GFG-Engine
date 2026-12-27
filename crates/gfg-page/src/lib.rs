@@ -5,12 +5,17 @@
 //! - `phone`: `is_phone`, `buzz`, and `ask_for_tilt`, which iOS wants done inside a finished tap.
 //! - `on_tap`: runs something in each finished tap, click or key press, which is when a browser
 //!   allows sound to start and the sensor to be asked for.
+//! - `on_menu`: hears the site's own menu open and close over the game.
 
+#[cfg(target_arch = "wasm32")]
+mod menu;
 #[cfg(target_arch = "wasm32")]
 mod phone;
 #[cfg(target_arch = "wasm32")]
 mod sound;
 
+#[cfg(target_arch = "wasm32")]
+pub use menu::on_menu;
 #[cfg(target_arch = "wasm32")]
 pub use phone::{ask_for_tilt, buzz, is_phone, on_tap};
 #[cfg(target_arch = "wasm32")]
