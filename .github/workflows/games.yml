@@ -1,0 +1,65 @@
+# Every game against this engine, on every push and pull request (scripts/games.sh): each game's own
+# gates, at its newest commit. Beside ci.yml, not in it, so a red mark says which failed: the
+# engine's own checks, or a game with it. Run it by hand after a game changes, to test the two again.
+name: games
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  # Only the newest engine matters: a newer push stops the check of an older one.
+  group: games-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  list:
+    name: Find the games
+    runs-on: ubuntu-latest
+    outputs:
+      games: ${{ steps.list.outputs.games }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Find the games
+        id: list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          games="$(scripts/games.sh --list)"
+          echo "$games"
+          echo "games=$games" >> "$GITHUB_OUTPUT"
+  game:
+    name: ${{ matrix.game }}
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      # One game's failure must not hide another's.
+      fail-fast: false
+      matrix:
+        game: ${{ fromJSON(needs.list.outputs.games) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: GFG-Engine
+          persist-credentials: false
+      - name: The game, beside the engine
+        id: fetch
+        env:
+          GAME: ${{ matrix.game }}
+        run: |
+          GFG-Engine/scripts/games.sh --fetch "$GAME"
+          echo "folder=${GAME#*/}" >> "$GITHUB_OUTPUT"
+      - name: Rust toolchain (the game's rust-toolchain.toml names it)
+        working-directory: ${{ steps.fetch.outputs.folder }}
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ steps.fetch.outputs.folder }}
+      - name: The game's gates
+        env:
+          GAME: ${{ matrix.game }}
+        run: GFG-Engine/scripts/games.sh "$GAME"
