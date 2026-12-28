@@ -35,8 +35,8 @@ pub fn on_tap(window: &Window, then: impl FnMut() + 'static) -> Result<(), JsVal
 
 /// iOS gives the motion sensor only to a page that asks for it inside a finished tap. agg-gui's web
 /// shell asks in the tap after a game wants tilt; asked here, the tap that picked tilt does. Once
-/// allowed, the shell listens without another tap. Call it from `on_tap`, and only for a player who
-/// wants tilt.
+/// allowed, the shell listens without another tap; refused, `agg_gui::tilt::is_refused` says so.
+/// Call it from `on_tap`, and only for a player who wants tilt.
 pub fn ask_for_tilt() {
     if agg_gui::tilt::is_enabled() {
         return;
@@ -53,11 +53,16 @@ pub fn ask_for_tilt() {
         return;
     };
     wasm_bindgen_futures::spawn_local(async move {
-        let granted = wasm_bindgen_futures::JsFuture::from(answer)
-            .await
-            .is_ok_and(|v| v.as_string().as_deref() == Some("granted"));
-        if granted && !agg_gui::tilt::is_enabled() {
-            agg_gui::tilt::request_enable();
+        // An error is a browser that saw no tap and asked nobody.
+        let Ok(said) = wasm_bindgen_futures::JsFuture::from(answer).await else {
+            return;
+        };
+        if agg_gui::tilt::is_enabled() {
+            return;
+        }
+        match said.as_string().as_deref() {
+            Some("granted") => agg_gui::tilt::request_enable(),
+            _ => agg_gui::tilt::set_refused(),
         }
     });
 }
