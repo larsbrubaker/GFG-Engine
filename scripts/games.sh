@@ -8,14 +8,16 @@
 #   games.sh <owner/name>         do that, then run the game's own scripts/gates.sh
 #
 # Nothing here names a game, and there is no list to keep: a game is any public repository of
-# $GFG_OWNER whose Cargo.toml takes a crate from ../GFG-Engine and which has a scripts/gates.sh. A
-# private repository, or one that takes the engine as a submodule, is not found and not tested.
+# $GFG_OWNER whose Cargo.toml takes a crate from GFG-Engine, and it must have a scripts/gates.sh. A
+# private repository is not found and not tested.
 #
-# A game builds against checkouts beside its own folder. Whichever are missing beside this one are
-# fetched there: the game at its newest commit, the libraries this repository pins as submodules at
-# those pins, and any other the game asks for at its newest commit. One that is already there is
-# used as it is. So run it from a checkout with an empty folder around it, unless the working
-# copies beside it are what you mean to test.
+# A game takes the engine and the libraries from beside its own folder (../<name>), or from
+# submodules through links in its libs/. Either way it is built here with the checkouts beside this
+# one (a libs/ is linked to them, whatever the game's submodules are pinned to). Whichever are
+# missing are fetched: the game at its newest commit, the libraries this repository pins as
+# submodules at those pins, and any other the game asks for at its newest commit. One that is
+# already there is used as it is. So run it from a checkout with an empty folder around it, unless
+# the working copies beside it are what you mean to test.
 #
 # Needs git and cargo, the game's gates need node, and --list needs gh (signed in) and jq.
 set -euo pipefail
@@ -45,7 +47,7 @@ list() {
         --jq '.[] | select((.archived or .fork or .private) | not) | .full_name')"
     for repo in $repos; do
         manifest="$(file_of "$repo" Cargo.toml)"
-        [[ "$manifest" == *'"../GFG-Engine/'* ]] || continue
+        [[ "$manifest" == *'/GFG-Engine/crates/'* ]] || continue
         gates="$(file_of "$repo" scripts/gates.sh)"
         [[ -n "$gates" ]] || die "$repo uses the engine but has no scripts/gates.sh to test it with"
         games+=("$repo")
@@ -65,6 +67,26 @@ fetch() {
     echo "  $3 at $(git -C "$dir" log -1 --format='%h %s')"
 }
 
+# The names of what a game's Cargo.toml takes from outside it.
+taken() {
+    sed -nE 's#.*path *= *"(\.\./|libs/)([A-Za-z0-9_][A-Za-z0-9._-]*)[/"].*#\2#p' "$1/Cargo.toml" | sort -u
+}
+
+# For a game that reaches its libraries through libs/: links to the checkouts beside it, for each
+# of its submodules. Links that are already there are left, but the engine's must be this one.
+link() {
+    local path name
+    grep -q 'path *= *"libs/' "$1/Cargo.toml" || return 0
+    mkdir -p "$1/libs"
+    while read -r _ path; do
+        name="$(basename "$path")"
+        [[ -e "$1/libs/$name" ]] || ln -s "$BESIDE/$name" "$1/libs/$name"
+        [[ -e "$1/libs/$name" ]] || die "$(basename "$1") has a submodule $name that was not fetched"
+    done < <(git config -f "$1/.gitmodules" --get-regexp '^submodule\..*\.path$')
+    [[ "$(cd "$1/libs/GFG-Engine" && pwd -P)" == "$(cd "$ROOT" && pwd -P)" ]] ||
+        die "$1/libs/GFG-Engine is another checkout of the engine, not this one"
+}
+
 beside() {
     local repo="$1" game path url name
     [[ "$repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "a game is owner/name, not $repo"
@@ -77,10 +99,11 @@ beside() {
         url="$(git config -f "$ROOT/.gitmodules" --get "submodule.$path.url")"
         fetch "$url" "$(git -C "$ROOT" rev-parse "HEAD:$path")" "$path"
     done < <(git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$')
-    # What else the game takes from beside it: the first folder of each "../<folder>" path.
+    # What else the game takes: the folder in each "../<folder>" or "libs/<folder>" path.
     while read -r name; do
         [[ -e "$BESIDE/$name" ]] || fetch "https://github.com/$OWNER/$name.git" HEAD "$name"
-    done < <(sed -n 's|.*path *= *"\.\./\([A-Za-z0-9_][A-Za-z0-9._-]*\)[/"].*|\1|p' "$BESIDE/$game/Cargo.toml" | sort -u)
+    done < <(taken "$BESIDE/$game")
+    link "$BESIDE/$game"
 }
 
 check() {

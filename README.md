@@ -39,7 +39,7 @@ cd GFG-Engine && scripts/setup.sh
 scripts/gates.sh
 ```
 
-`scripts/games.sh` finds the games that build beside this repository and runs each one's own gates
+`scripts/games.sh` finds the public games that use this engine and runs each one's own gates
 against this engine; CI does it on every change. A game still chooses when it moves to a newer engine.
 
 `scripts/setup.sh` links `libs/` to our libraries: to working checkouts in a `rust-apps` folder
