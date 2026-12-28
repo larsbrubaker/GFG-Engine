@@ -57,6 +57,30 @@ impl Circle {
     }
 }
 
+/// How the phone leans from what counts as level, for showing a player where that is: x right and y
+/// up the screen, 1 being as far as a push goes, and no longer.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lean {
+    pub x: f64,
+    pub y: f64,
+    /// 1 where nothing is pushed, fading to 0 a little past it, so a hand held at the edge does not
+    /// make a light flicker.
+    pub level: f64,
+}
+
+impl Lean {
+    /// Of a phone leaning `x` and `y` degrees from level.
+    pub fn of(x: f64, y: f64) -> Lean {
+        let long = x.hypot(y);
+        let k = 1.0 / long.max(TILT_FULL);
+        Lean {
+            x: x * k,
+            y: y * k,
+            level: (2.0 - long / TILT_LEVEL).clamp(0.0, 1.0),
+        }
+    }
+}
+
 type Touch = (u64, f64, f64);
 
 pub struct Steering {
@@ -125,6 +149,12 @@ impl Steering {
     /// Whether tilt is wanted and no reading has ever come.
     pub fn tilt_silent(&self) -> bool {
         self.steer == Steer::Tilt && self.lean.is_none()
+    }
+
+    /// How the phone leans now, while tilt steers.
+    pub fn lean(&self) -> Option<Lean> {
+        let (now, level) = (self.lean?, self.level?);
+        (self.steer == Steer::Tilt).then(|| Lean::of(now.0 - level.0, now.1 - level.1))
     }
 
     /// The push and the button now, `dt` seconds after the last call. `touches` are the fingers
@@ -254,6 +284,30 @@ mod tests {
         // Level again, however it is held now.
         s.level();
         assert_eq!(lean(&mut s, 0.0, 55.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_lean_shows_where_level_is() {
+        let mut s = Steering::new(Steer::Tilt);
+        assert_eq!(s.lean(), None);
+        lean(&mut s, 5.0, 40.0);
+        let shown = |s: &Steering| s.lean().map(|l| ((l.x, l.y), l.level)).unwrap();
+        assert_eq!(shown(&s), ((0.0, 0.0), 1.0));
+        // Too little to push, and yet it shows.
+        assert_eq!(lean(&mut s, 5.0, 41.0), (0.0, 0.0));
+        assert!(near(shown(&s).0, (0.0, -1.0 / 16.0)) && shown(&s).1 == 1.0);
+        lean(&mut s, 13.0, 40.0);
+        assert!(near(shown(&s).0, (0.5, 0.0)) && shown(&s).1 == 0.0);
+        lean(&mut s, 6.8, 40.0);
+        assert!((shown(&s).1 - 0.5).abs() < 1e-6);
+        lean(&mut s, 45.0, 40.0);
+        assert!(near(shown(&s).0, (1.0, 0.0)));
+        // However it is held as play begins is level again.
+        s.let_go();
+        assert_eq!(s.lean(), None);
+        lean(&mut s, 45.0, 40.0);
+        assert_eq!(shown(&s), ((0.0, 0.0), 1.0));
+        assert_eq!(Steering::new(Steer::Stick).lean(), None);
     }
 
     #[test]

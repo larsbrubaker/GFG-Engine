@@ -34,10 +34,9 @@ pub fn on_tap(window: &Window, then: impl FnMut() + 'static) -> Result<(), JsVal
 }
 
 /// iOS gives the motion sensor only to a page that asks for it inside a finished tap. agg-gui's web
-/// shell asks as the finger comes down, which iOS may refuse; asking again as it lifts costs
-/// nothing. Once allowed, the shell listens from the next tap on, without a prompt, so a game says
-/// to tap once while `Steering::tilt_silent`. Call it from
-/// `on_tap`, and only for a player who wants tilt.
+/// shell asks in the tap after a game wants tilt; asked here, the tap that picked tilt does. Once
+/// allowed, the shell listens without another tap. Call it from `on_tap`, and only for a player who
+/// wants tilt.
 pub fn ask_for_tilt() {
     if agg_gui::tilt::is_enabled() {
         return;

@@ -11,6 +11,7 @@
 //! - `mesh`: `Mesh`, `Material` and the builders a course is made with (`rounded_box`, `tube`,
 //!   `turned`, `band`, `gear`), all into one mesh with positions in metres.
 //! - `letters`: text as bevelled solid letters, one mesh a letter.
+//! - `gauge`: a small dial over the picture, showing how a phone leans and where level is.
 //! - `ease`: the bouncy timings lettering and buttons move with.
 //! - `scene`: what to draw: `Toy`, `Ball`, `Part`, `Overlay`, `View`, and coloured `Lights`.
 //! - `pace`: how many pixels this device draws in time, for `Quality::share`.
@@ -18,6 +19,7 @@
 //!   `patches`: only what is in view of a big mesh; `rock`: the noise stone is made of; `toy.wgsl`.
 
 pub mod ease;
+pub mod gauge;
 mod gpu;
 pub mod letters;
 pub mod mesh;
