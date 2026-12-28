@@ -86,6 +86,12 @@ beside() {
 check() {
     beside "$1"
     cd "$BESIDE/${1#*/}"
+    # The Rust this repository pins, not whichever is newest today: only a change here, or in the
+    # game, may turn the check red. Set RUSTUP_TOOLCHAIN to test with another.
+    RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' "$ROOT/rust-toolchain.toml")}"
+    [[ -n "$RUSTUP_TOOLCHAIN" ]] || die "rust-toolchain.toml names no channel"
+    export RUSTUP_TOOLCHAIN
+    echo "  with $(rustc --version)"
     scripts/gates.sh
 }
 

@@ -53,9 +53,11 @@ jobs:
         run: |
           GFG-Engine/scripts/games.sh --fetch "$GAME"
           echo "folder=${GAME#*/}" >> "$GITHUB_OUTPUT"
-      - name: Rust toolchain (the game's rust-toolchain.toml names it)
-        working-directory: ${{ steps.fetch.outputs.folder }}
-        run: rustup show
+      - name: Rust toolchain (the engine's rust-toolchain.toml pins it, for the game too)
+        working-directory: GFG-Engine
+        run: |
+          rustup show
+          echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ steps.fetch.outputs.folder }}
