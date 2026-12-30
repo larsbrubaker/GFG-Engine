@@ -72,19 +72,19 @@ taken() {
     sed -nE 's#.*path *= *"(\.\./|libs/)([A-Za-z0-9_][A-Za-z0-9._-]*)[/"].*#\2#p' "$1/Cargo.toml" | sort -u
 }
 
-# For a game that reaches its libraries through libs/: links to the checkouts beside it, for each
-# of its submodules. Links that are already there are left, but the engine's must be this one.
+# For a game that reaches its libraries through libs/: makes each of its submodules' links there lead
+# to the checkout beside it. A game may commit those links (leading to its own submodules), so one
+# that leads elsewhere is changed; anything in libs/ that is not a link is left, and stops the run.
 link() {
     local path name
     grep -q 'path *= *"libs/' "$1/Cargo.toml" || return 0
     mkdir -p "$1/libs"
     while read -r _ path; do
         name="$(basename "$path")"
-        [[ -e "$1/libs/$name" ]] || ln -s "$BESIDE/$name" "$1/libs/$name"
-        [[ -e "$1/libs/$name" ]] || die "$(basename "$1") has a submodule $name that was not fetched"
+        [[ -e "$BESIDE/$name" ]] || die "$(basename "$1") has a submodule $name that was not fetched"
+        [[ -L "$1/libs/$name" || ! -e "$1/libs/$name" ]] || die "$1/libs/$name is not a link"
+        ln -sfn "$BESIDE/$name" "$1/libs/$name"
     done < <(git config -f "$1/.gitmodules" --get-regexp '^submodule\..*\.path$')
-    [[ "$(cd "$1/libs/GFG-Engine" && pwd -P)" == "$(cd "$ROOT" && pwd -P)" ]] ||
-        die "$1/libs/GFG-Engine is another checkout of the engine, not this one"
 }
 
 beside() {
