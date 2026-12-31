@@ -3,7 +3,8 @@
 //! held. Players differ in which they like, so a game asks each of them.
 //!
 //! - **Tilt**: leaning the phone pushes. However it is held as play begins (`level`) counts as
-//!   level. Touching anywhere is the button.
+//!   level, until a tap on what shows its lean (`dial`) says it is as it is held then. Touching
+//!   anywhere else is the button.
 //! - **Swipe**: the screen is a trackball. A swipe pushes, and fades for a moment after the finger
 //!   lifts. The button is a circle.
 //! - **Stick**: a `FloatingStick` appears under a thumb. The button is the same circle, or with none
@@ -51,7 +52,7 @@ pub struct Circle {
 }
 
 impl Circle {
-    /// Whether a finger that came down here meant the button: a little outside still does.
+    /// Whether a finger that came down here meant this: a little outside still does.
     fn takes(&self, x: f64, y: f64) -> bool {
         (x - self.x).hypot(y - self.y) < self.r * 1.35
     }
@@ -84,10 +85,15 @@ impl Lean {
 type Touch = (u64, f64, f64);
 
 pub struct Steering {
+    /// Where a player who tilts is shown how the phone leans, if they are: a finger that comes down
+    /// there says the phone is level as it is held now, and is not the button.
+    pub dial: Option<Circle>,
     steer: Steer,
     /// Fingers seen last time, and those of them holding the button.
     seen: Vec<u64>,
     pressing: Vec<u64>,
+    /// The finger on the dial that `read` has answered, until it lifts.
+    tapped: Option<Touch>,
     stick: FloatingStick,
     /// The swiping finger where it was, and the push it has given.
     swiping: Option<Touch>,
@@ -102,9 +108,11 @@ pub struct Steering {
 impl Steering {
     pub fn new(steer: Steer) -> Steering {
         Steering {
+            dial: None,
             steer,
             seen: Vec::new(),
             pressing: Vec::new(),
+            tapped: None,
             stick: FloatingStick::new(StickSettings {
                 zone: Zone {
                     left: 0.0,
@@ -157,6 +165,28 @@ impl Steering {
         (self.steer == Steer::Tilt).then(|| Lean::of(now.0 - level.0, now.1 - level.1))
     }
 
+    /// A finger came down here: true if it was on the dial, and the phone is level as it is now.
+    /// `read` looks for itself, but a quick tap can be over before it does: call this from the
+    /// tap's own event too. That event may come late, as the finger lifts or slides: one that
+    /// `read` has answered changes nothing more.
+    pub fn tap(&mut self, x: f64, y: f64) -> bool {
+        let answered = self.tapped.take();
+        if answered.is_some_and(|t| (x - t.1).hypot(y - t.2) < 2.0) {
+            return true;
+        }
+        self.land(x, y)
+    }
+
+    fn land(&mut self, x: f64, y: f64) -> bool {
+        // Not `lean()`: just after a tap nothing is level until the next reading.
+        let tilts = self.steer == Steer::Tilt && self.lean.is_some();
+        let on = tilts && self.dial.is_some_and(|dial| dial.takes(x, y));
+        if on {
+            self.level = None;
+        }
+        on
+    }
+
     /// The push and the button now, `dt` seconds after the last call. `touches` are the fingers
     /// down in a view of `size`; `tilt` is the phone's lean in degrees, toward the screen's right
     /// and bottom edges.
@@ -168,7 +198,14 @@ impl Steering {
         button: Option<Circle>,
         dt: f64,
     ) -> (MoveIntent, bool) {
-        for (id, x, y) in touches.iter().filter(|t| !self.seen.contains(&t.0)) {
+        for (id, x, y) in touches {
+            if self.seen.contains(id) {
+                continue;
+            }
+            if self.land(*x, *y) {
+                self.tapped = Some((*id, *x, *y));
+                continue;
+            }
             let presses = match (self.steer, button) {
                 (Steer::Tilt, _) => true,
                 (_, Some(circle)) => circle.takes(*x, *y),
@@ -180,6 +217,7 @@ impl Steering {
         }
         self.pressing
             .retain(|id| touches.iter().any(|t| t.0 == *id));
+        self.tapped = (self.tapped).filter(|tapped| touches.iter().any(|t| t.0 == tapped.0));
         self.seen = touches.iter().map(|t| t.0).collect();
         let pressing = &self.pressing;
         let free: Vec<Touch> = (touches.iter().copied())
@@ -353,5 +391,57 @@ mod tests {
         assert!(s.read(&[(2, 700.0, 100.0)], None, SIZE, button, DT).1);
         let slid = s.read(&[(2, 500.0, 100.0)], None, SIZE, button, DT);
         assert!(slid.1 && slid.0.x.abs() < 0.05);
+    }
+
+    #[test]
+    fn a_tap_on_the_dial_makes_level_what_it_is_now() {
+        let dial = (100.0, 100.0);
+        let mut s = Steering::new(Steer::Tilt);
+        s.dial = Some(Circle {
+            x: dial.0,
+            y: dial.1,
+            r: 30.0,
+        });
+        lean(&mut s, 0.0, 40.0);
+        assert!(lean(&mut s, 12.0, 40.0).0 > 0.5);
+        // While another finger holds the button, which it goes on doing.
+        let now = Some((12.0, 40.0));
+        let held = (1, 500.0, 300.0);
+        assert!(s.read(&[held], now, SIZE, None, DT).1);
+        let both = [held, (2, dial.0, dial.1)];
+        let (push, button) = s.read(&both, now, SIZE, None, DT);
+        assert!(push == MoveIntent::default() && button);
+        // Alone it presses nothing, and leaning on under it steers: it was one tap.
+        let tap = [(2, dial.0, dial.1)];
+        let (push, button) = s.read(&tap, Some((24.0, 40.0)), SIZE, None, DT);
+        assert!(push.x > 0.5 && !button);
+
+        // That finger lifted, one too quick for `read` to see.
+        assert!(lean(&mut s, 24.0, 40.0).0 > 0.5);
+        assert!(s.tap(dial.0, dial.1) && !s.tap(500.0, 300.0));
+        assert_eq!(lean(&mut s, 24.0, 40.0), (0.0, 0.0));
+
+        // Its event, coming as the finger lifts, does not level it a second time.
+        let finger = [(7, dial.0, dial.1)];
+        let held = |s: &mut Steering, x: f64| s.read(&finger, Some((x, 40.0)), SIZE, None, DT);
+        s.read(&[], Some((24.0, 40.0)), SIZE, None, DT);
+        held(&mut s, 24.0);
+        assert!(held(&mut s, 32.0).0.x > 0.3);
+        assert!(s.tap(dial.0, dial.1));
+        assert!(lean(&mut s, 32.0, 40.0).0 > 0.3);
+        // Two that land together, or one whose event came first, never press.
+        let two = [(8, dial.0, dial.1), (9, dial.0 + 1.0, dial.1)];
+        assert!(!s.read(&two, Some((32.0, 40.0)), SIZE, None, DT).1);
+        s.read(&[], Some((32.0, 40.0)), SIZE, None, DT);
+        assert!(s.tap(dial.0, dial.1));
+        assert!(!held(&mut s, 32.0).1);
+
+        // Nobody who swipes or drags is shown one.
+        let mut s = Steering::new(Steer::Stick);
+        s.dial = Some(BUTTON);
+        assert!(
+            s.read(&[(1, BUTTON.x, BUTTON.y)], None, SIZE, Some(BUTTON), DT)
+                .1
+        );
     }
 }
