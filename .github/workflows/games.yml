@@ -34,7 +34,8 @@ jobs:
   game:
     name: ${{ matrix.game }}
     needs: list
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest's move to 26.04 left apt without the packages below.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       # One game's failure must not hide another's.
@@ -61,6 +62,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ${{ steps.fetch.outputs.folder }}
+      - name: What a desktop game's sound and gamepads build with
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev
       - name: The game's gates
         env:
           GAME: ${{ matrix.game }}
