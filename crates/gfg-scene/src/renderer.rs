@@ -7,7 +7,9 @@
 //! the style outlines (`Style`), each outlined batch again as an inverted hull (`outline`), into
 //! the picture, then copies the picture into the frame at the widget's rectangle. `paint_scene`,
 //! called from a widget's paint, queues that. The renderer keeps its `Style` across frames
-//! (`set_style`); `Style::Lit`, the default, shades exactly as before styles were added.
+//! (`set_style`); `Style::Lit`, the default, shades exactly as before styles were added. With
+//! `set_over_frame` the scene has no background of its own: its models stand on what the frame
+//! already shows.
 //!
 //! Everything GPU is made on first use and made again when the device changes (a lost device
 //! rebuilt, `device_generation`) or the frame's colour format does; a model is uploaded the
@@ -195,6 +197,7 @@ pub struct SceneRenderer {
     scene: Option<Scene>,
     style: Style,
     supersample: u32,
+    over_frame: bool,
     /// By `ModelId`: kept to upload again after a device change.
     models: Vec<Model>,
     gpu: Option<Gpu>,
@@ -213,6 +216,7 @@ impl SceneRenderer {
             scene: None,
             style: Style::Lit,
             supersample: 1,
+            over_frame: false,
             models: Vec::new(),
             gpu: None,
         }
@@ -254,6 +258,12 @@ impl SceneRenderer {
     /// a cost a phone may not afford.
     pub fn set_supersample(&mut self, scale: u32) {
         self.supersample = scale.clamp(1, 4);
+    }
+
+    /// Whether only the instances show, over what the frame already holds, rather than over the
+    /// scene's own background: for a few models among a game's 2D pictures. False until set.
+    pub fn set_over_frame(&mut self, over_frame: bool) {
+        self.over_frame = over_frame;
     }
 }
 
@@ -303,6 +313,21 @@ fn encode(c: Vec3, needs_encoding: bool) -> Vec3 {
         )
     } else {
         c
+    }
+}
+
+/// What the picture is cleared to: the background, or for a scene drawn over the frame nothing at
+/// all (the picture is premultiplied, so that is zero in every channel).
+fn clear_color(background: Vec3, over_frame: bool, needs_encoding: bool) -> wgpu::Color {
+    if over_frame {
+        return wgpu::Color::TRANSPARENT;
+    }
+    let bg = encode(background, needs_encoding);
+    wgpu::Color {
+        r: f64::from(bg.x),
+        g: f64::from(bg.y),
+        b: f64::from(bg.z),
+        a: 1.0,
     }
 }
 
@@ -550,7 +575,7 @@ impl WgpuCustomRender for SceneRenderer {
             fill_instances(&mut ctx, &mut model.instances, &batch.data);
         }
 
-        let bg = encode(scene.background, needs_encoding);
+        let clear = clear_color(scene.background, self.over_frame, needs_encoding);
         {
             let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("gfg_scene_pass"),
@@ -559,12 +584,7 @@ impl WgpuCustomRender for SceneRenderer {
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(bg.x),
-                            g: f64::from(bg.y),
-                            b: f64::from(bg.z),
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -641,5 +661,18 @@ impl WgpuCustomRender for SceneRenderer {
             }
         }
         picture.blit_downsample_in(&mut ctx, scale);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn over_a_frame_nothing_but_the_instances_is_drawn() {
+        let gray = Vec3::splat(0.5);
+        let own = clear_color(gray, false, false);
+        assert_eq!((own.r, own.a), (0.5, 1.0));
+        assert_eq!(clear_color(gray, true, false), wgpu::Color::TRANSPARENT);
     }
 }
