@@ -14,8 +14,8 @@
 # A game takes the engine and the libraries from beside its own folder (../<name>), or from
 # submodules through links in its libs/. Either way it is built here with the checkouts beside this
 # one (a libs/ is linked to them, whatever the game's submodules are pinned to). Whichever are
-# missing are fetched: the game at its newest commit, the libraries this repository pins as
-# submodules at those pins, and any other the game asks for at its newest commit. One that is
+# missing are fetched at their default branch tips, including the engine libraries. This tests
+# the games against current Rust Apps code on every clean CI run. A local checkout that is
 # already there is used as it is. So run it from a checkout with an empty folder around it, unless
 # the working copies beside it are what you mean to test.
 #
@@ -97,7 +97,7 @@ beside() {
     fetch "https://github.com/$repo.git" HEAD "$game"
     while read -r _ path; do
         url="$(git config -f "$ROOT/.gitmodules" --get "submodule.$path.url")"
-        fetch "$url" "$(git -C "$ROOT" rev-parse "HEAD:$path")" "$path"
+        fetch "$url" HEAD "$path"
     done < <(git config -f "$ROOT/.gitmodules" --get-regexp '^submodule\..*\.path$')
     # What else the game takes: the folder in each "../<folder>" or "libs/<folder>" path.
     while read -r name; do
