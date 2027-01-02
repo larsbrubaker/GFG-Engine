@@ -53,6 +53,8 @@ struct U {
     shadow: vec4<f32>,
     outline: vec4<f32>,
     viewport: vec4<f32>,
+    model_params: vec4<f32>,
+    model_effects: array<vec4<f32>, 8>,
 }
 @group(0) @binding(0) var<uniform> u: U;
 ";
@@ -133,6 +135,8 @@ struct Uniforms {
     outline: [f32; 4],
     /// The picture's width and height in pixels.
     viewport: [f32; 4],
+    model_params: [f32; 4],
+    model_effects: [[f32; 4]; 8],
 }
 
 struct MeshBuffers {
@@ -196,10 +200,13 @@ struct Gpu {
 pub struct SceneRenderer {
     scene: Option<Scene>,
     style: Style,
+    model_lighting: &'static str,
+    model_params: [f32; 4],
+    model_effects: [[f32; 4]; 8],
     supersample: u32,
     over_frame: bool,
     /// By `ModelId`: kept to upload again after a device change.
-    models: Vec<Model>,
+    models: Vec<(Model, Option<&'static str>)>,
     gpu: Option<Gpu>,
 }
 
@@ -212,7 +219,18 @@ impl Default for SceneRenderer {
 impl SceneRenderer {
     /// Nothing to draw yet, at one sample a pixel.
     pub fn new() -> SceneRenderer {
+        Self::with_model_lighting(crate::model_gpu::DEFAULT_LIGHTING)
+    }
+
+    /// Supply a WGSL `model_light` function in place of the default lit model
+    /// lighting (see model_light.wgsl). Shared by this renderer's models only.
+    /// The standard pipeline still handles textures, normals, cel style,
+    /// glow, emissive and output encoding. Compiled on first use.
+    pub fn with_model_lighting(model_lighting: &'static str) -> SceneRenderer {
         SceneRenderer {
+            model_lighting,
+            model_params: [0.0; 4],
+            model_effects: [[0.; 4]; 8],
             scene: None,
             style: Style::Lit,
             supersample: 1,
@@ -220,6 +238,18 @@ impl SceneRenderer {
             models: Vec::new(),
             gpu: None,
         }
+    }
+
+    /// Values shared by the custom model lighting and additive effects in
+    /// this renderer, available as `u.model_params` in WGSL. Initially zero.
+    pub fn set_model_params(&mut self, params: [f32; 4]) {
+        self.model_params = params;
+    }
+
+    /// Additional vectors for custom lighting and additive effects, exposed
+    /// as u.model_effects. All channels default to zero.
+    pub fn set_model_effects(&mut self, effects: [[f32; 4]; 8]) {
+        self.model_effects = effects;
     }
 
     /// The scene the next frame draws.
@@ -245,13 +275,21 @@ impl SceneRenderer {
     /// Takes `model` (`Model::from_glb`) to draw wherever an instance names the answer; it goes
     /// to the GPU the next frame. Add each model once, when a game loads, not per frame.
     pub fn add_model(&mut self, model: Model) -> ModelId {
-        self.models.push(model);
+        self.models.push((model, None));
+        ModelId(self.models.len() as u32 - 1)
+    }
+
+    /// Register an instanced light effect. The named fragment entry point
+    /// in the model shader returns RGB to add after opaque geometry, with
+    /// depth testing but no depth or alpha writes. Use without_outline().
+    pub fn add_additive_model(&mut self, model: Model, fragment: &'static str) -> ModelId {
+        self.models.push((model, Some(fragment)));
         ModelId(self.models.len() as u32 - 1)
     }
 
     /// The model `id` names, if this renderer holds it.
     pub fn model(&self, id: ModelId) -> Option<&Model> {
-        self.models.get(id.0 as usize)
+        self.models.get(id.0 as usize).map(|(model, _)| model)
     }
 
     /// Draw `scale` times the pixels across and down (1 to 4) and shrink, for smoother edges at
@@ -337,6 +375,7 @@ impl Gpu {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         generation: u64,
+        model_lighting: &str,
     ) -> Gpu {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gfg_scene"),
@@ -488,7 +527,7 @@ impl Gpu {
                 }
             })
             .collect();
-        let model_pipeline = ModelPipeline::new(device, queue, format, &bgl);
+        let model_pipeline = ModelPipeline::new(device, queue, format, &bgl, model_lighting);
         Gpu {
             generation,
             format,
@@ -524,13 +563,15 @@ impl WgpuCustomRender for SceneRenderer {
                 ctx.queue,
                 ctx.surface_format,
                 ctx.device_generation,
+                self.model_lighting,
             ));
         }
         let Some(gpu) = self.gpu.as_mut() else {
             return;
         };
-        for model in &self.models[gpu.models.len()..] {
-            let uploaded = GpuModel::upload(ctx.device, ctx.queue, &gpu.model_pipeline, model);
+        for (model, fragment) in &self.models[gpu.models.len()..] {
+            let uploaded =
+                GpuModel::upload(ctx.device, ctx.queue, &gpu.model_pipeline, model, *fragment);
             gpu.models.push(uploaded);
         }
         let scale = self.supersample.max(1);
@@ -562,6 +603,8 @@ impl WgpuCustomRender for SceneRenderer {
             shadow,
             outline,
             viewport: [pw as f32, ph as f32, 0.0, 0.0],
+            model_params: self.model_params,
+            model_effects: self.model_effects,
         };
         ctx.queue
             .write_buffer(&gpu.uniforms, 0, bytemuck::bytes_of(&uniforms));
@@ -623,7 +666,17 @@ impl WgpuCustomRender for SceneRenderer {
                 pass.set_pipeline(gpu.model_pipeline.pipeline());
                 pass.set_bind_group(0, &gpu.bind_group, &[]);
                 for (model, batch) in gpu.models.iter().zip(&batches.models) {
-                    model.draw(&mut pass, batch.count());
+                    if model.additive.is_none() {
+                        model.draw(&mut pass, batch.count());
+                    }
+                }
+                for (model, batch) in gpu.models.iter().zip(&batches.models) {
+                    if let Some(pipeline) = &model.additive {
+                        if batch.count() > 0 {
+                            pass.set_pipeline(pipeline);
+                            model.draw(&mut pass, batch.count());
+                        }
+                    }
                 }
             }
             if self.style.outline().is_some() {

@@ -26,6 +26,18 @@ use crate::texture::Texture;
 
 /// The shader's body; the uniforms and style go in front (`renderer::shader_source`).
 const MODEL_WGSL: &str = include_str!("model.wgsl");
+pub(crate) const DEFAULT_LIGHTING: &str = include_str!("model_light.wgsl");
+
+fn model_shader(lighting: &str) -> String {
+    // Custom lighting may also supply a lens for the projected position.
+    // Lighting still receives the true world position and normal.
+    let position = if lighting.contains("fn model_vertex(") {
+        ""
+    } else {
+        "fn model_vertex(v: VIn, vertex: VOut) -> VOut { return vertex; }"
+    };
+    format!("{MODEL_WGSL}\n{position}\n{lighting}")
+}
 
 /// A part's material as the shader's `M` holds it: 12 floats, 48 bytes.
 #[repr(C)]
@@ -78,6 +90,9 @@ impl Kind {
 /// The model pipeline and what every model's parts share.
 pub(crate) struct ModelPipeline {
     pipeline: wgpu::RenderPipeline,
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    format: wgpu::TextureFormat,
     material_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     /// One pixel per `Kind`, in `Kind` order.
@@ -95,6 +110,7 @@ struct GpuPart {
 
 /// A model on the GPU, and the buffer its instances are written to each frame.
 pub(crate) struct GpuModel {
+    pub(crate) additive: Option<wgpu::RenderPipeline>,
     parts: Vec<GpuPart>,
     pub(crate) instances: Option<InstanceBuffer>,
 }
@@ -155,8 +171,9 @@ impl ModelPipeline {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         scene_layout: &wgpu::BindGroupLayout,
+        lighting: &str,
     ) -> ModelPipeline {
-        let source = shader_source(MODEL_WGSL);
+        let source = shader_source(&model_shader(lighting));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gfg_scene_model"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -203,6 +220,43 @@ impl ModelPipeline {
             bind_group_layouts: &layouts,
             immediate_size: 0,
         });
+        let pipeline = Self::create_pipeline(device, &shader, &layout, format, None);
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("gfg_scene_model_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let defaults = [Kind::Base, Kind::Normal, Kind::Orm, Kind::Emissive].map(|kind| {
+            upload_texture(
+                device,
+                queue,
+                &Texture::solid(kind.default_pixel()),
+                kind.colour(),
+            )
+        });
+        ModelPipeline {
+            shader,
+            layout,
+            format,
+            pipeline,
+            material_layout,
+            sampler,
+            defaults,
+        }
+    }
+
+    fn create_pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layout: &wgpu::PipelineLayout,
+        format: wgpu::TextureFormat,
+        additive: Option<&str>,
+    ) -> wgpu::RenderPipeline {
         let vertex_attrs = [
             (wgpu::VertexFormat::Float32x3, 0),
             (wgpu::VertexFormat::Float32x3, 12),
@@ -225,11 +279,11 @@ impl ModelPipeline {
                 shader_location: 4 + i,
             })
             .collect();
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("gfg_scene_model_pipeline"),
-            layout: Some(&layout),
+            layout: Some(layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
                 buffers: &[
@@ -246,13 +300,26 @@ impl ModelPipeline {
                 ],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
+                module: shader,
+                entry_point: Some(additive.unwrap_or("fs_main")),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
+                    // Light adds to the premultiplied surface without covering
+                    // the background or writing depth over another glow.
+                    blend: additive.map(|_| wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::REPLACE,
+                    }),
+                    write_mask: if additive.is_some() {
+                        wgpu::ColorWrites::COLOR
+                    } else {
+                        wgpu::ColorWrites::ALL
+                    },
                 })],
             }),
             primitive: wgpu::PrimitiveState {
@@ -267,7 +334,7 @@ impl ModelPipeline {
             },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
+                depth_write_enabled: Some(additive.is_none()),
                 depth_compare: Some(wgpu::CompareFunction::Less),
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
@@ -275,31 +342,7 @@ impl ModelPipeline {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
-        });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("gfg_scene_model_sampler"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
-        let defaults = [Kind::Base, Kind::Normal, Kind::Orm, Kind::Emissive].map(|kind| {
-            upload_texture(
-                device,
-                queue,
-                &Texture::solid(kind.default_pixel()),
-                kind.colour(),
-            )
-        });
-        ModelPipeline {
-            pipeline,
-            material_layout,
-            sampler,
-            defaults,
-        }
+        })
     }
 
     pub(crate) fn pipeline(&self) -> &wgpu::RenderPipeline {
@@ -314,6 +357,7 @@ impl GpuModel {
         queue: &wgpu::Queue,
         shared: &ModelPipeline,
         model: &Model,
+        additive: Option<&str>,
     ) -> GpuModel {
         // Each picture once per way it is read (a picture read as both colour and data, which
         // no sensible file does, is uploaded twice).
@@ -412,6 +456,15 @@ impl GpuModel {
             })
             .collect();
         GpuModel {
+            additive: additive.map(|entry| {
+                ModelPipeline::create_pipeline(
+                    device,
+                    &shared.shader,
+                    &shared.layout,
+                    shared.format,
+                    Some(entry),
+                )
+            }),
             parts,
             instances: None,
         }
@@ -465,7 +518,7 @@ impl GpuModel {
 mod tests {
     use naga::back::glsl;
 
-    use super::MODEL_WGSL;
+    use super::{model_shader, DEFAULT_LIGHTING};
     use crate::outline::OUTLINE_WGSL;
     use crate::renderer::{shader_source, SHAPE_SHADER};
 
@@ -534,7 +587,7 @@ mod tests {
 
     #[test]
     fn the_model_shader_compiles_for_webgl2() {
-        to_webgl2(MODEL_WGSL, 12);
+        to_webgl2(&model_shader(DEFAULT_LIGHTING), 12);
     }
 
     #[test]
